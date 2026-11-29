@@ -236,8 +236,21 @@ class BackupManagementTest extends TestCase
         $service = app(BackupService::class);
         $result = $service->createBackup('db', $admin);
 
-        // Unduh arsip valid
-        $downloadRes = $this->actingAs($admin)->get(route('admin.backups.download', $result['filename']));
+        // Tanpa konfirmasi kata sandi terbaru, download dan destroy dialihkan ke /confirm-password
+        $this->actingAs($admin)
+            ->get(route('admin.backups.download', $result['filename']))
+            ->assertRedirect(route('password.confirm'));
+
+        $this->actingAs($admin)
+            ->delete(route('admin.backups.destroy', $result['filename']))
+            ->assertRedirect(route('password.confirm'));
+        $this->assertTrue($service->backupExists($result['filename']));
+
+        // Unduh arsip valid setelah konfirmasi kata sandi
+        $confirmedSession = ['auth.password_confirmed_at' => time()];
+        $downloadRes = $this->actingAs($admin)
+            ->withSession($confirmedSession)
+            ->get(route('admin.backups.download', $result['filename']));
         $downloadRes->assertOk();
         $downloadRes->assertHeader('X-Content-Type-Options', 'nosniff');
 
@@ -247,12 +260,14 @@ class BackupManagementTest extends TestCase
         ]);
 
         // Percobaan manipulasi nama file / path traversal wajib ditolak 404
-        $this->actingAs($admin)->get(route('admin.backups.download', '..%5C.env'))->assertNotFound();
+        $this->actingAs($admin)->withSession($confirmedSession)->get(route('admin.backups.download', '..%5C.env'))->assertNotFound();
         $this->actingAs($admin)->post(route('admin.backups.verify', 'arbitrary-file.zip'))->assertNotFound();
-        $this->actingAs($admin)->delete(route('admin.backups.destroy', 'arbitrary-file.zip'))->assertNotFound();
+        $this->actingAs($admin)->withSession($confirmedSession)->delete(route('admin.backups.destroy', 'arbitrary-file.zip'))->assertNotFound();
 
-        // Hapus arsip valid
-        $deleteRes = $this->actingAs($admin)->delete(route('admin.backups.destroy', $result['filename']));
+        // Hapus arsip valid setelah konfirmasi kata sandi
+        $deleteRes = $this->actingAs($admin)
+            ->withSession($confirmedSession)
+            ->delete(route('admin.backups.destroy', $result['filename']));
         $deleteRes->assertRedirect(route('admin.backups.index'));
         $this->assertFalse($service->backupExists($result['filename']));
 

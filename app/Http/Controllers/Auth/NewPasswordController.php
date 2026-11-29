@@ -44,8 +44,15 @@ class NewPasswordController extends Controller
             'password.max' => 'Kata sandi maksimal 64 karakter.',
         ]);
 
+        $credentials = [
+            'email' => Str::lower(trim((string) $request->input('email'))),
+            'password' => (string) $request->input('password'),
+            'password_confirmation' => (string) $request->input('password_confirmation'),
+            'token' => (string) $request->input('token'),
+        ];
+
         $status = Password::reset(
-            $request->only('email', 'password', 'password_confirmation', 'token'),
+            $credentials,
             function (User $user) use ($request): void {
                 $user->forceFill([
                     'password' => Hash::make((string) $request->string('password')),

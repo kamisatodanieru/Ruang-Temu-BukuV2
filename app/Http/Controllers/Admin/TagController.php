@@ -6,11 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\TagRequest;
 use App\Models\Tag;
 use App\Services\ActivityLogger;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class TagController extends Controller
@@ -19,7 +21,7 @@ class TagController extends Controller
     {
         Gate::authorize('viewAny', Tag::class);
 
-        $search = trim((string) $request->query('search', ''));
+        $search = $this->queryScalar($request, 'search', 150);
 
         $tags = Tag::query()
             ->select(['id', 'name', 'slug', 'created_at'])
@@ -30,7 +32,7 @@ class TagController extends Controller
             })
             ->orderBy('name')
             ->paginate(15)
-            ->withQueryString();
+            ->appends($search !== '' ? ['search' => $search] : []);
 
         return view('admin.tags.index', [
             'tags' => $tags,
@@ -44,26 +46,32 @@ class TagController extends Controller
 
         $validated = $request->safe()->only(['name']);
 
-        DB::transaction(function () use ($validated, $request): void {
-            $name = trim($validated['name']);
-            $slug = Str::slug($name);
-            if ($slug === '') {
-                $slug = 'tag-'.Str::random(6);
-            }
+        try {
+            DB::transaction(function () use ($validated, $request): void {
+                $name = trim($validated['name']);
+                $slug = Str::slug($name);
+                if ($slug === '') {
+                    $slug = 'tag-'.Str::random(6);
+                }
 
-            $tag = Tag::query()->create([
-                'name' => $name,
-                'slug' => $slug,
+                $tag = Tag::query()->create([
+                    'name' => $name,
+                    'slug' => $slug,
+                ]);
+
+                ActivityLogger::record(
+                    action: 'tag.created',
+                    description: "Menambahkan tag buku: {$tag->name}",
+                    subject: $tag,
+                    actor: $request->user(),
+                    request: $request,
+                );
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages([
+                'name' => 'Nama tag atau slug serupa sudah digunakan.',
             ]);
-
-            ActivityLogger::record(
-                action: 'tag.created',
-                description: "Menambahkan tag buku: {$tag->name}",
-                subject: $tag,
-                actor: $request->user(),
-                request: $request,
-            );
-        });
+        }
 
         return redirect()->route('admin.tags.index')->with('success', 'Tag baru berhasil ditambahkan.');
     }
@@ -74,27 +82,33 @@ class TagController extends Controller
 
         $validated = $request->safe()->only(['name']);
 
-        DB::transaction(function () use ($tag, $validated, $request): void {
-            $oldName = $tag->name;
-            $name = trim($validated['name']);
-            $slug = Str::slug($name);
-            if ($slug === '') {
-                $slug = 'tag-'.Str::random(6);
-            }
+        try {
+            DB::transaction(function () use ($tag, $validated, $request): void {
+                $oldName = $tag->name;
+                $name = trim($validated['name']);
+                $slug = Str::slug($name);
+                if ($slug === '') {
+                    $slug = 'tag-'.Str::random(6);
+                }
 
-            $tag->update([
-                'name' => $name,
-                'slug' => $slug,
+                $tag->update([
+                    'name' => $name,
+                    'slug' => $slug,
+                ]);
+
+                ActivityLogger::record(
+                    action: 'tag.updated',
+                    description: "Mengubah tag dari '{$oldName}' menjadi '{$tag->name}'",
+                    subject: $tag,
+                    actor: $request->user(),
+                    request: $request,
+                );
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages([
+                'name' => 'Nama tag atau slug serupa sudah digunakan.',
             ]);
-
-            ActivityLogger::record(
-                action: 'tag.updated',
-                description: "Mengubah tag dari '{$oldName}' menjadi '{$tag->name}'",
-                subject: $tag,
-                actor: $request->user(),
-                request: $request,
-            );
-        });
+        }
 
         return redirect()->route('admin.tags.index')->with('success', 'Tag berhasil diperbarui.');
     }

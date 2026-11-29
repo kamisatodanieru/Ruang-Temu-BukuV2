@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\FineStatus;
+use App\Enums\LoanStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Fine;
 use App\Models\Loan;
@@ -12,6 +13,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -171,7 +173,8 @@ class FinePaymentService
         $pendingPayments = $fine->payments()
             ->select(['id', 'order_id', 'status'])
             ->where('status', PaymentStatus::Pending->value)
-            ->orderBy('id')
+            ->orderByDesc('id')
+            ->limit(3)
             ->get();
 
         if ($pendingPayments->isEmpty()) {
@@ -234,119 +237,51 @@ class FinePaymentService
      */
     public function initiatePayment(Fine $fine, User $actor, ?Request $request = null): Payment
     {
-        // Sinkronisasi awal di luar lock agar pembayaran yang baru saja selesai tidak ditagih ulang
-        $this->syncPaymentStatusFromMidtrans($fine, bypassCooldown: true);
-
-        $reusablePayment = null;
-        $staleOrderIds = [];
-        $snapPayload = [];
-        $orderId = '';
-        $amountToPay = 0;
-
-        // Fase 1: Kunci Fine singkat untuk validasi otorisasi, rekalkulasi sisa denda, dan persiapan parameter
-        DB::transaction(function () use (
-            $fine,
-            $actor,
-            &$reusablePayment,
-            &$staleOrderIds,
-            &$snapPayload,
-            &$orderId,
-            &$amountToPay
-        ): void {
-            $lockedFine = Fine::query()
-                ->with(['loan.book', 'member', 'latestPayment'])
-                ->whereKey($fine->id)
-                ->lockForUpdate()
-                ->firstOrFail();
-
-            if ($lockedFine->member_id !== $actor->id) {
-                abort(403, 'Anda tidak berwenang membayar tagihan denda milik anggota lain.');
-            }
-
-            if ($lockedFine->loan !== null && $lockedFine->loan->isOverdue()) {
-                $staleOrderIds = $this->reconcileFineState(
-                    $lockedFine,
-                    $lockedFine->loan->overdueDays(),
-                    (int) config('library.fine_per_day', 1000)
-                );
-                $lockedFine->load('latestPayment');
-            }
-
-            if (! $lockedFine->isPayable()) {
-                throw ValidationException::withMessages([
-                    'fine' => 'Tagihan denda ini sudah lunas atau dibebaskan.',
-                ]);
-            }
-
-            $amountToPay = $lockedFine->remainingAmount();
-            $unpaidDays = $lockedFine->unpaidDays();
-            $existingPending = $lockedFine->latestPayment;
-
-            // Gunakan kembali pembayaran Pending yang masih aktif jika nominal sisa tagihan belum berubah
-            if (
-                $existingPending !== null
-                && $existingPending->status === PaymentStatus::Pending
-                && ! empty($existingPending->snap_token)
-                && (int) $existingPending->gross_amount === $amountToPay
-                && $existingPending->created_at !== null
-                && $existingPending->created_at->greaterThan(now()->subHours(23))
-            ) {
-                if ($lockedFine->status !== FineStatus::PendingPayment) {
-                    $lockedFine->status = FineStatus::PendingPayment;
-                    $lockedFine->save();
-                }
-
-                $reusablePayment = $existingPending;
-
-                return;
-            }
-
-            $moreStale = $this->cancelLocalPendingPayments($lockedFine);
-            $staleOrderIds = array_values(array_unique(array_merge($staleOrderIds, $moreStale)));
-
-            $orderId = 'FINE-'.$lockedFine->id.'-'.time().'-'.Str::upper(Str::random(4));
-            $bookTitle = $lockedFine->loan?->book?->title ?? 'Buku #'.$lockedFine->loan_id;
-            $unitPrice = $unpaidDays > 0 && ($amountToPay % $unpaidDays === 0)
-                ? intdiv($amountToPay, $unpaidDays)
-                : $amountToPay;
-            $itemQty = $unitPrice === $amountToPay ? 1 : $unpaidDays;
-
-            $snapPayload = [
-                'transaction_details' => [
-                    'order_id' => $orderId,
-                    'gross_amount' => $amountToPay,
-                ],
-                'item_details' => [
-                    [
-                        'id' => 'FINE-'.$lockedFine->id,
-                        'price' => $unitPrice,
-                        'quantity' => $itemQty,
-                        'name' => Str::limit("Denda Terlambat ({$unpaidDays} hr): {$bookTitle}", 50, ''),
-                    ],
-                ],
-                'customer_details' => [
-                    'first_name' => $lockedFine->member->name,
-                    'email' => $lockedFine->member->email,
-                ],
-            ];
-        });
-
-        $this->cancelOrdersOnMidtrans($staleOrderIds);
-
-        if ($reusablePayment !== null) {
-            return $reusablePayment;
+        $lock = Cache::lock("fine_payment_init:{$fine->id}", 15);
+        if (! $lock->get()) {
+            throw ValidationException::withMessages([
+                'fine' => 'Permintaan pembayaran untuk denda ini sedang diproses. Silakan tunggu beberapa saat.',
+            ]);
         }
 
-        // Fase 2: Panggilan HTTP ke Midtrans dilakukan sepenuhnya di luar transaksi & row lock database
-        $snapToken = $this->midtransService->createSnapToken($snapPayload);
-
-        // Fase 3: Kunci Fine kembali secara singkat untuk menyimpan token baru secara atomik
         try {
-            return DB::transaction(function () use ($fine, $actor, $orderId, $amountToPay, $snapToken, $request): Payment {
+            // Sinkronisasi awal di luar lock agar pembayaran yang baru saja selesai tidak ditagih ulang
+            $this->syncPaymentStatusFromMidtrans($fine, bypassCooldown: true);
+
+            $reusablePayment = null;
+            $staleOrderIds = [];
+            $snapPayload = [];
+            $orderId = '';
+            $amountToPay = 0;
+
+            // Fase 1: Kunci Fine singkat untuk validasi otorisasi, rekalkulasi sisa denda, dan persiapan parameter
+            DB::transaction(function () use (
+                $fine,
+                $actor,
+                &$reusablePayment,
+                &$staleOrderIds,
+                &$snapPayload,
+                &$orderId,
+                &$amountToPay
+            ): void {
                 $lockedFine = Fine::query()
+                    ->with(['loan.book', 'member', 'latestPayment'])
                     ->whereKey($fine->id)
                     ->lockForUpdate()
                     ->firstOrFail();
+
+                if ($lockedFine->member_id !== $actor->id) {
+                    abort(403, 'Anda tidak berwenang membayar tagihan denda milik anggota lain.');
+                }
+
+                if ($lockedFine->loan !== null && $lockedFine->loan->isOverdue()) {
+                    $staleOrderIds = $this->reconcileFineState(
+                        $lockedFine,
+                        $lockedFine->loan->overdueDays(),
+                        (int) config('library.fine_per_day', 1000)
+                    );
+                    $lockedFine->load('latestPayment');
+                }
 
                 if (! $lockedFine->isPayable()) {
                     throw ValidationException::withMessages([
@@ -354,35 +289,168 @@ class FinePaymentService
                     ]);
                 }
 
-                $payment = new Payment([
-                    'order_id' => $orderId,
-                    'fine_id' => $lockedFine->id,
-                    'user_id' => $actor->id,
-                    'gross_amount' => $amountToPay,
-                    'snap_token' => $snapToken,
-                ]);
-                $payment->status = PaymentStatus::Pending;
-                $payment->save();
+                $amountToPay = $lockedFine->remainingAmount();
+                $unpaidDays = $lockedFine->unpaidDays();
+                $existingPending = $lockedFine->latestPayment;
 
-                $lockedFine->status = FineStatus::PendingPayment;
-                $lockedFine->save();
+                // Gunakan kembali pembayaran Pending yang masih aktif jika nominal sisa tagihan belum berubah
+                if (
+                    $existingPending !== null
+                    && $existingPending->status === PaymentStatus::Pending
+                    && ! empty($existingPending->snap_token)
+                    && (int) $existingPending->gross_amount === $amountToPay
+                    && $existingPending->created_at !== null
+                    && $existingPending->created_at->greaterThan(now()->subHours(23))
+                ) {
+                    if ($lockedFine->status !== FineStatus::PendingPayment) {
+                        $lockedFine->status = FineStatus::PendingPayment;
+                        $lockedFine->save();
+                    }
 
-                $formattedAmount = 'Rp '.number_format($amountToPay, 0, ',', '.');
+                    $reusablePayment = $existingPending;
 
-                ActivityLogger::record(
-                    action: 'fine.payment_initiated',
-                    description: "Memulai pembayaran denda #{$lockedFine->id} dengan Order ID {$orderId} sebesar {$formattedAmount}",
-                    subject: $lockedFine,
-                    actor: $actor,
-                    request: $request,
-                );
+                    return;
+                }
 
-                return $payment;
+                $moreStale = $this->cancelLocalPendingPayments($lockedFine);
+                $staleOrderIds = array_values(array_unique(array_merge($staleOrderIds, $moreStale)));
+
+                $orderId = 'FINE-'.$lockedFine->id.'-'.time().'-'.Str::upper(Str::random(4));
+                $bookTitle = $lockedFine->loan?->book?->title ?? 'Buku #'.$lockedFine->loan_id;
+                $unitPrice = $unpaidDays > 0 && ($amountToPay % $unpaidDays === 0)
+                    ? intdiv($amountToPay, $unpaidDays)
+                    : $amountToPay;
+                $itemQty = $unitPrice === $amountToPay ? 1 : $unpaidDays;
+
+                $customerDetails = [
+                    'first_name' => $lockedFine->member->name,
+                ];
+
+                $memberEmail = trim((string) $lockedFine->member->email);
+                if (filter_var($memberEmail, FILTER_VALIDATE_EMAIL) !== false) {
+                    $customerDetails['email'] = $memberEmail;
+                }
+
+                $snapPayload = [
+                    'transaction_details' => [
+                        'order_id' => $orderId,
+                        'gross_amount' => $amountToPay,
+                    ],
+                    'item_details' => [
+                        [
+                            'id' => 'FINE-'.$lockedFine->id,
+                            'price' => $unitPrice,
+                            'quantity' => $itemQty,
+                            'name' => Str::limit("Denda Terlambat ({$unpaidDays} hr): {$bookTitle}", 50, ''),
+                        ],
+                    ],
+                    'customer_details' => $customerDetails,
+                ];
             });
-        } catch (ValidationException $e) {
-            $this->cancelOrdersOnMidtrans([$orderId]);
 
-            throw $e;
+            $this->cancelOrdersOnMidtrans($staleOrderIds);
+
+            if ($reusablePayment !== null) {
+                return $reusablePayment;
+            }
+
+            // Fase 2: Panggilan HTTP ke Midtrans dilakukan sepenuhnya di luar transaksi & row lock database
+            $snapToken = $this->midtransService->createSnapToken($snapPayload);
+
+            // Fase 3: Kunci Fine kembali secara singkat untuk verifikasi ulang nominal & menyimpan token secara atomik
+            $phase3CancelOrderIds = [];
+
+            try {
+                $resultPayment = DB::transaction(function () use (
+                    $fine,
+                    $actor,
+                    $orderId,
+                    $amountToPay,
+                    $snapToken,
+                    $request,
+                    &$phase3CancelOrderIds
+                ): Payment {
+                    $lockedFine = Fine::query()
+                        ->with(['loan', 'latestPayment'])
+                        ->whereKey($fine->id)
+                        ->lockForUpdate()
+                        ->firstOrFail();
+
+                    if ($lockedFine->loan !== null && $lockedFine->loan->isOverdue()) {
+                        $phase3CancelOrderIds = $this->reconcileFineState(
+                            $lockedFine,
+                            $lockedFine->loan->overdueDays(),
+                            (int) config('library.fine_per_day', 1000)
+                        );
+                        $lockedFine->load('latestPayment');
+                    }
+
+                    if (! $lockedFine->isPayable()) {
+                        throw ValidationException::withMessages([
+                            'fine' => 'Tagihan denda ini sudah lunas atau dibebaskan.',
+                        ]);
+                    }
+
+                    if ($lockedFine->remainingAmount() !== $amountToPay) {
+                        throw ValidationException::withMessages([
+                            'fine' => 'Nominal sisa tagihan denda telah berubah. Silakan muat ulang halaman dan coba kembali.',
+                        ]);
+                    }
+
+                    $concurrentPending = $lockedFine->latestPayment;
+                    if (
+                        $concurrentPending !== null
+                        && $concurrentPending->status === PaymentStatus::Pending
+                        && ! empty($concurrentPending->snap_token)
+                        && (int) $concurrentPending->gross_amount === $amountToPay
+                        && $concurrentPending->created_at !== null
+                        && $concurrentPending->created_at->greaterThan(now()->subHours(23))
+                    ) {
+                        $phase3CancelOrderIds[] = $orderId;
+
+                        return $concurrentPending;
+                    }
+
+                    $morePhase3Stale = $this->cancelLocalPendingPayments($lockedFine);
+                    $phase3CancelOrderIds = array_values(array_unique(array_merge($phase3CancelOrderIds, $morePhase3Stale)));
+
+                    $payment = new Payment([
+                        'order_id' => $orderId,
+                        'fine_id' => $lockedFine->id,
+                        'user_id' => $actor->id,
+                        'gross_amount' => $amountToPay,
+                        'snap_token' => $snapToken,
+                    ]);
+                    $payment->status = PaymentStatus::Pending;
+                    $payment->save();
+
+                    $lockedFine->status = FineStatus::PendingPayment;
+                    $lockedFine->save();
+
+                    $formattedAmount = 'Rp '.number_format($amountToPay, 0, ',', '.');
+
+                    ActivityLogger::record(
+                        action: 'fine.payment_initiated',
+                        description: "Memulai pembayaran denda #{$lockedFine->id} dengan Order ID {$orderId} sebesar {$formattedAmount}",
+                        subject: $lockedFine,
+                        actor: $actor,
+                        request: $request,
+                    );
+
+                    return $payment;
+                });
+
+                $this->cancelOrdersOnMidtrans($phase3CancelOrderIds);
+
+                return $resultPayment;
+            } catch (ValidationException $e) {
+                $phase3CancelOrderIds[] = $orderId;
+                $this->cancelOrdersOnMidtrans(array_values(array_unique($phase3CancelOrderIds)));
+
+                throw $e;
+            }
+        } finally {
+            $lock->release();
         }
     }
 
@@ -424,37 +492,67 @@ class FinePaymentService
                 return null;
             }
 
-            $transactionStatus = (string) ($payload['transaction_status'] ?? '');
-            $fraudStatus = (string) ($payload['fraud_status'] ?? '');
-            $paymentType = isset($payload['payment_type']) ? (string) $payload['payment_type'] : $payment->payment_type;
-            $transactionId = isset($payload['transaction_id']) ? (string) $payload['transaction_id'] : $payment->transaction_id;
-
-            $payment->payment_type = $paymentType;
-            $payment->transaction_id = $transactionId;
-            $payment->payment_details = $payload;
+            $transactionStatus = is_scalar($payload['transaction_status'] ?? null) ? (string) $payload['transaction_status'] : '';
+            $fraudStatus = is_scalar($payload['fraud_status'] ?? null) ? (string) $payload['fraud_status'] : '';
+            $paymentType = is_scalar($payload['payment_type'] ?? null) ? (string) $payload['payment_type'] : $payment->payment_type;
+            $transactionId = is_scalar($payload['transaction_id'] ?? null) ? (string) $payload['transaction_id'] : $payment->transaction_id;
 
             $isSettled = ($transactionStatus === 'settlement')
                 || ($transactionStatus === 'capture' && $fraudStatus === 'accept');
+            $isReversed = in_array($transactionStatus, ['refund', 'partial_refund', 'chargeback'], true);
+            $isChallenge = ($transactionStatus === 'capture' && $fraudStatus === 'challenge');
+
+            // Jaga immutability bukti transaksi yang sudah Paid terhadap out-of-order / replay webhook non-reversal
+            if ($payment->status === PaymentStatus::Paid && ! $isReversed) {
+                return $payment;
+            }
 
             if ($isSettled) {
-                if (isset($payload['gross_amount']) && (int) round((float) $payload['gross_amount']) < (int) $payment->gross_amount) {
+                if (
+                    ! isset($payload['gross_amount'])
+                    || ! is_numeric($payload['gross_amount'])
+                    || (int) round((float) $payload['gross_amount']) < (int) $payment->gross_amount
+                ) {
+                    Log::warning('Midtrans Webhook: Gross amount tidak valid atau kurang dari tagihan', [
+                        'order_id' => $orderId,
+                        'expected' => (int) $payment->gross_amount,
+                        'received' => is_scalar($payload['gross_amount'] ?? null) ? (string) $payload['gross_amount'] : null,
+                    ]);
+
                     return $payment;
                 }
 
-                $wasAlreadyPaid = $payment->status === PaymentStatus::Paid;
-
+                $payment->payment_type = $paymentType;
+                $payment->transaction_id = $transactionId;
+                $payment->payment_details = $payload;
                 $payment->status = PaymentStatus::Paid;
                 $payment->settled_at = $payment->settled_at ?? now();
                 $payment->save();
-
-                if ($wasAlreadyPaid) {
-                    return $payment;
-                }
 
                 if ($fine !== null && $fine->status !== FineStatus::Waived) {
                     $settledSum = (int) $fine->payments()
                         ->where('status', PaymentStatus::Paid->value)
                         ->sum('gross_amount');
+
+                    if ($settledSum > (int) $fine->total_amount) {
+                        $overpaid = $settledSum - (int) $fine->total_amount;
+                        $formattedOverpaid = 'Rp '.number_format($overpaid, 0, ',', '.');
+
+                        Log::warning('Midtrans Overpayment Detected', [
+                            'fine_id' => $fine->id,
+                            'order_id' => $orderId,
+                            'total_amount' => (int) $fine->total_amount,
+                            'settled_sum' => $settledSum,
+                            'overpaid' => $overpaid,
+                        ]);
+
+                        ActivityLogger::record(
+                            action: 'fine.overpaid',
+                            description: "Terdeteksi kelebihan pembayaran denda #{$fine->id} sebesar {$formattedOverpaid} pada Order ID {$orderId}.",
+                            subject: $fine,
+                            actor: $payment->user,
+                        );
+                    }
 
                     $newPaidAmount = min((int) $fine->total_amount, max((int) $fine->paid_amount, $settledSum));
                     $fine->paid_amount = $newPaidAmount;
@@ -504,13 +602,54 @@ class FinePaymentService
                         );
                     }
                 }
-            } elseif ($transactionStatus === 'pending') {
-                if (! in_array($payment->status, [PaymentStatus::Paid, PaymentStatus::Cancelled], true)) {
-                    $payment->status = PaymentStatus::Pending;
-                }
+            } elseif ($isReversed) {
+                $wasSettled = $payment->status === PaymentStatus::Paid;
+
+                $payment->payment_type = $paymentType;
+                $payment->transaction_id = $transactionId;
+                $payment->payment_details = $payload;
+                $payment->status = PaymentStatus::Refunded;
                 $payment->save();
+
+                if ($wasSettled && $fine !== null && $fine->status !== FineStatus::Waived) {
+                    $settledSum = (int) $fine->payments()
+                        ->where('status', PaymentStatus::Paid->value)
+                        ->sum('gross_amount');
+
+                    $fine->paid_amount = min((int) $fine->total_amount, $settledSum);
+                    $remaining = max(0, (int) $fine->total_amount - $fine->paid_amount);
+
+                    if ($remaining > 0) {
+                        $hasValidPending = $fine->payments()
+                            ->where('status', PaymentStatus::Pending->value)
+                            ->where('gross_amount', $remaining)
+                            ->exists();
+
+                        $fine->status = $hasValidPending ? FineStatus::PendingPayment : FineStatus::Unpaid;
+                        $fine->paid_at = null;
+                    }
+                    $fine->save();
+
+                    ActivityLogger::record(
+                        action: 'fine.payment_reversed',
+                        description: "Pembayaran denda #{$fine->id} pada Order ID {$orderId} dibalikkan ({$transactionStatus}).",
+                        subject: $fine,
+                        actor: $payment->user,
+                    );
+                }
+            } elseif ($transactionStatus === 'pending' || $isChallenge) {
+                if (! in_array($payment->status, [PaymentStatus::Paid, PaymentStatus::Cancelled, PaymentStatus::Refunded], true)) {
+                    $payment->payment_type = $paymentType;
+                    $payment->transaction_id = $transactionId;
+                    $payment->payment_details = $payload;
+                    $payment->status = PaymentStatus::Pending;
+                    $payment->save();
+                }
             } elseif (in_array($transactionStatus, ['expire', 'cancel', 'deny'], true)) {
-                if ($payment->status !== PaymentStatus::Paid) {
+                if (! in_array($payment->status, [PaymentStatus::Paid, PaymentStatus::Refunded], true)) {
+                    $payment->payment_type = $paymentType;
+                    $payment->transaction_id = $transactionId;
+                    $payment->payment_details = $payload;
                     $payment->status = match ($transactionStatus) {
                         'expire' => PaymentStatus::Expired,
                         'cancel' => PaymentStatus::Cancelled,
@@ -558,5 +697,134 @@ class FinePaymentService
         }
 
         return array_values(array_filter(array_map('strval', $pendingOrders)));
+    }
+
+    /**
+     * Catat pelunasan denda tunai di loket oleh Petugas/Admin.
+     * Urutan penguncian kanonik: Fine -> Payment.
+     *
+     * @throws ValidationException
+     */
+    public function recordCashPayment(Fine $fine, User $actor, ?string $note = null, ?Request $request = null): Payment
+    {
+        $this->syncPaymentStatusFromMidtrans($fine, bypassCooldown: true);
+
+        $cancelledOrderIds = [];
+        $cleanNote = $note !== null && trim($note) !== '' ? trim($note) : null;
+
+        $payment = DB::transaction(function () use ($fine, $actor, $cleanNote, $request, &$cancelledOrderIds): Payment {
+            $lockedFine = Fine::query()
+                ->with('loan')
+                ->whereKey($fine->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedFine->loan === null || $lockedFine->loan->status !== LoanStatus::Returned) {
+                throw ValidationException::withMessages([
+                    'fine' => 'Pelunasan tunai hanya dapat dicatat setelah buku dikonfirmasi dikembalikan.',
+                ]);
+            }
+
+            if (! $lockedFine->isPayable()) {
+                throw ValidationException::withMessages([
+                    'fine' => 'Tagihan denda ini sudah lunas atau dibebaskan.',
+                ]);
+            }
+
+            $remaining = $lockedFine->remainingAmount();
+            $cancelledOrderIds = $this->cancelLocalPendingPayments($lockedFine);
+
+            $orderId = 'CASH-'.$lockedFine->id.'-'.time().'-'.Str::upper(Str::random(4));
+            $payment = new Payment([
+                'order_id' => $orderId,
+                'fine_id' => $lockedFine->id,
+                'user_id' => $lockedFine->member_id,
+                'gross_amount' => $remaining,
+            ]);
+            $payment->payment_type = 'cash';
+            $payment->payment_details = [
+                'recorded_by_id' => $actor->id,
+                'recorded_by_name' => $actor->name,
+                'note' => $cleanNote,
+            ];
+            $payment->status = PaymentStatus::Paid;
+            $payment->settled_at = now();
+            $payment->save();
+
+            $lockedFine->paid_amount = (int) $lockedFine->total_amount;
+            $lockedFine->status = FineStatus::Paid;
+            $lockedFine->paid_at = now();
+            $lockedFine->save();
+
+            $formatted = 'Rp '.number_format($remaining, 0, ',', '.');
+            ActivityLogger::record(
+                action: 'fine.paid_cash',
+                description: "Mencatat pelunasan tunai denda #{$lockedFine->id} sebesar {$formatted} (Order ID: {$orderId})",
+                subject: $lockedFine,
+                actor: $actor,
+                request: $request,
+            );
+
+            return $payment;
+        });
+
+        $this->cancelOrdersOnMidtrans($cancelledOrderIds);
+
+        return $payment;
+    }
+
+    /**
+     * Bebaskan tagihan denda anggota oleh Admin dengan alasan tercatat (waiver).
+     * Urutan penguncian kanonik: Fine -> Payment.
+     *
+     * @throws ValidationException
+     */
+    public function waiveFine(Fine $fine, User $actor, string $reason, ?Request $request = null): Fine
+    {
+        $this->syncPaymentStatusFromMidtrans($fine, bypassCooldown: true);
+
+        $cancelledOrderIds = [];
+        $cleanReason = trim($reason);
+
+        $waivedFine = DB::transaction(function () use ($fine, $actor, $cleanReason, $request, &$cancelledOrderIds): Fine {
+            $lockedFine = Fine::query()
+                ->with('loan')
+                ->whereKey($fine->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedFine->loan === null || $lockedFine->loan->status !== LoanStatus::Returned) {
+                throw ValidationException::withMessages([
+                    'fine' => 'Pembebasan denda hanya dapat dilakukan setelah buku dikonfirmasi dikembalikan.',
+                ]);
+            }
+
+            if (! $lockedFine->isPayable()) {
+                throw ValidationException::withMessages([
+                    'fine' => 'Tagihan denda ini sudah lunas atau sudah dibebaskan sebelumnya.',
+                ]);
+            }
+
+            $cancelledOrderIds = $this->cancelLocalPendingPayments($lockedFine);
+
+            $lockedFine->status = FineStatus::Waived;
+            $lockedFine->waived_by = $actor->id;
+            $lockedFine->waived_reason = $cleanReason;
+            $lockedFine->save();
+
+            ActivityLogger::record(
+                action: 'fine.waived',
+                description: "Membebaskan denda #{$lockedFine->id}. Alasan: {$cleanReason}",
+                subject: $lockedFine,
+                actor: $actor,
+                request: $request,
+            );
+
+            return $lockedFine;
+        });
+
+        $this->cancelOrdersOnMidtrans($cancelledOrderIds);
+
+        return $waivedFine;
     }
 }

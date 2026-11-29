@@ -5,13 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{{ $title ?? 'Autentikasi' }} — {{ config('app.name', 'Ruang Temu Buku') }}</title>
+    <link rel="icon" type="image/svg+xml" href="{{ asset('favicon.svg') }}">
+    <link rel="alternate icon" type="image/x-icon" href="{{ asset('favicon.ico') }}">
 
     {{-- Google Fonts: Fraunces (Editorial Serif), Plus Jakarta Sans (Humanist UI), JetBrains Mono --}}
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 
-    <script>
+    <script nonce="{{ \Illuminate\Support\Facades\Vite::cspNonce() }}">
         (function () {
             try {
                 const savedTheme = localStorage.getItem('rtb_theme');
@@ -24,58 +26,7 @@
             } catch (e) {}
         })();
     </script>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['"Plus Jakarta Sans"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-                        serif: ['"Fraunces"', 'Georgia', 'Cambria', 'serif'],
-                        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
-                    },
-                    spacing: {
-                        '4.5': '1.125rem',
-                        '13': '3.25rem',
-                        '18': '4.5rem',
-                    },
-                    boxShadow: {
-                        '2xs': '0 1px 1px 0 rgba(28, 25, 23, 0.04)',
-                        'xs': '0 1px 2px 0 rgba(28, 25, 23, 0.05)',
-                    },
-                    colors: {
-                        slate: {
-                            50: '#FAF7F2',
-                            100: '#F3EFE6',
-                            200: '#E6E0D4',
-                            300: '#D5CBB8',
-                            400: '#A89F91',
-                            500: '#78716C',
-                            600: '#57534E',
-                            700: '#44403C',
-                            800: '#292524',
-                            900: '#1C1917',
-                            950: '#121311',
-                        },
-                        indigo: {
-                            50: '#EBF3F0',
-                            100: '#D4E6DF',
-                            200: '#AED0C3',
-                            300: '#7DB4A0',
-                            400: '#52967E',
-                            500: '#2E6B55',
-                            600: '#1F4B3B',
-                            700: '#183C2F',
-                            800: '#143026',
-                            900: '#10261E',
-                            950: '#091712',
-                        }
-                    }
-                }
-            }
-        };
-    </script>
+    @vite(['resources/css/app.css', 'resources/js/app.js'])
     <style>
         :root {
             --bg-canvas: #FAF7F2;
@@ -177,7 +128,7 @@
 <body class="min-h-screen font-sans antialiased">
     {{-- Floating Theme Toggle --}}
     <div class="fixed top-5 right-5 z-50">
-        <button type="button" onclick="toggleTheme()" id="theme-toggle-btn"
+        <button type="button" data-action="toggle-theme" id="theme-toggle-btn"
                 aria-label="Ubah mode tampilan gelap atau terang"
                 class="group p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 text-slate-600 hover:text-slate-900 shadow-sm hover:shadow-md transition">
             <svg id="theme-icon-sun" class="w-5 h-5 hidden dark:block text-amber-400 transition-transform duration-500 group-hover:rotate-45" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -239,30 +190,5 @@
         </div>
     </div>
 
-    <script>
-        function toggleTheme() {
-            const root = document.documentElement;
-            const isDark = root.classList.toggle('dark');
-            try {
-                localStorage.setItem('rtb_theme', isDark ? 'dark' : 'light');
-            } catch (e) {}
-        }
-
-        function togglePasswordVisibility(inputId, btn) {
-            const input = document.getElementById(inputId);
-            if (!input) return;
-            const isPassword = input.type === 'password';
-            input.type = isPassword ? 'text' : 'password';
-            const eyeIcon = btn.querySelector('.eye-icon');
-            const eyeSlashIcon = btn.querySelector('.eye-slash-icon');
-            if (eyeIcon && eyeSlashIcon) {
-                eyeIcon.classList.toggle('hidden', isPassword);
-                eyeSlashIcon.classList.toggle('hidden', !isPassword);
-            }
-            const label = isPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi';
-            btn.setAttribute('aria-label', label);
-            btn.setAttribute('title', label);
-        }
-    </script>
 </body>
 </html>

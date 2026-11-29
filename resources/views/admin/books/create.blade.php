@@ -69,7 +69,7 @@
                                     @foreach ($availableTags as $availableTag)
                                         <button type="button"
                                                 data-tag-name="{{ $availableTag->name }}"
-                                                onclick="toggleTag(this.dataset.tagName)"
+                                                data-action="toggle-tag"
                                                 class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 border border-slate-200 transition cursor-pointer">
                                             + {{ $availableTag->name }}
                                         </button>
@@ -147,27 +147,4 @@
             </form>
         </div>
     </div>
-    <script>
-        function toggleTag(tagName) {
-            const input = document.getElementById('tags');
-            if (!input) return;
-
-            let current = input.value.split(',').map(s => s.trim()).filter(Boolean);
-            const lowerList = current.map(s => s.toLowerCase());
-            const targetLower = tagName.toLowerCase();
-
-            const index = lowerList.indexOf(targetLower);
-            if (index > -1) {
-                current.splice(index, 1);
-            } else {
-                if (current.length >= 5) {
-                    alert('Buku maksimal memiliki 5 tag.');
-                    return;
-                }
-                current.push(tagName);
-            }
-
-            input.value = current.join(', ');
-        }
-    </script>
 </x-app-layout>

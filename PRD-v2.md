@@ -3,13 +3,13 @@
 
 | Informasi | Nilai |
 |---|---|
-| Versi | 2.0 |
-| Status | Baseline kebutuhan MVP |
-| Tanggal | 6 November 2026 |
+| Versi | 2.1 |
+| Status | Baseline kebutuhan MVP + Pengerasan Autentikasi & Email |
+| Tanggal | 26 November 2026 |
 | Backend | Laravel |
 | Database | MySQL / MariaDB |
 | UI | Blade + satu framework CSS (Tailwind CSS atau Bootstrap) |
-| Target | MVP perpustakaan fisik |
+| Target | Perpustakaan fisik + demo & simulasi attack-defense (Wi-Fi lokal / Cloudflare Tunnel) |
 
 > Dokumen ini menjadi sumber kebenaran kebutuhan produk. Perubahan fitur atau aturan bisnis harus memperbarui PRD dan disepakati sebelum implementasi.
 
@@ -21,7 +21,7 @@ Ruang Temu Buku adalah aplikasi perpustakaan berbasis web untuk mengelola katalo
 
 Sistem memiliki tiga role: Admin, Petugas, dan Anggota. Guest dapat melihat katalog, tetapi harus login sebagai Anggota untuk meminjam.
 
-MVP berfokus pada perpustakaan fisik disertai pengajuan pengembalian (`return_pending`), perhitungan denda keterlambatan kumulatif (`fines`), dan pembayaran denda online melalui Midtrans Snap (`payments`). Upload e-book, PDF/EPUB reader, reading progress, OTP, verifikasi email, serta fitur pelunasan tunai loket/pembebasan denda (`waived`) oleh staf ditunda ke tahap berikutnya.
+MVP berfokus pada perpustakaan fisik disertai pengajuan pengembalian (`return_pending`), perhitungan denda keterlambatan kumulatif (`fines`), pembayaran denda online melalui Midtrans Snap (`payments`), serta pengerasan autentikasi dan alur email: verifikasi email dua tahap (disertai pembatalan pendaftaran akun yang belum terverifikasi), undangan akun administratif (dengan kode aktivasi out-of-band), reset password via OTP 6 digit, perubahan email tertunda dengan autentikasi ulang, dan notifikasi keamanan. Upload e-book, PDF/EPUB reader, reading progress, serta fitur pelunasan tunai loket/pembebasan denda (`waived`) oleh staf ditunda ke tahap berikutnya.
 
 ## 2. Tujuan Produk
 
@@ -41,6 +41,10 @@ Boleh:
 - Mencari berdasarkan judul/pengarang.
 - Memfilter kategori dan ketersediaan.
 - Membuka login/register saat memilih Ajukan Pinjam.
+- Mengakses halaman konfirmasi verifikasi email dua tahap (`GET`/`POST`) serta aksi pembatalan akun yang belum terverifikasi ("Saya tidak mendaftar").
+- Mengakses halaman penerimaan undangan akun (`GET`/`POST`) untuk menetapkan password awal.
+- Mengajukan lupa password dan memverifikasi OTP 6 digit serta menetapkan password baru.
+- Mengakses halaman konfirmasi pembatalan permintaan perubahan email dari tautan alamat email lama (`GET`/`POST`).
 
 Tidak boleh:
 - Mengajukan peminjaman.
@@ -52,7 +56,7 @@ Boleh:
 - Melihat dashboard Admin.
 - CRUD buku dan kategori.
 - Melihat/mengelola akun pengguna.
-- Membuat akun Petugas.
+- Mengundang akun baru (Admin/Petugas/Anggota) melalui alur undangan tanpa menetapkan password awal, termasuk mengirim ulang undangan dan membatalkan undangan berstatus `invited`.
 - Mengaktifkan/menonaktifkan akun (Admin tidak dapat menonaktifkan atau mengubah role akunnya sendiri yang sedang login untuk mencegah self-lockout).
 - Melihat seluruh transaksi.
 - Menyetujui/menolak request dan mengonfirmasi pengembalian.
@@ -74,27 +78,70 @@ Petugas tidak boleh mengelola role Admin, akun Admin, konfigurasi sistem, atau k
 ### 3.4 Anggota
 Boleh:
 - Register, login, logout.
-- Melihat/mengubah profil yang diizinkan.
+- Melihat/mengubah profil yang diizinkan (termasuk mengajukan perubahan email tertunda).
 - Melihat katalog dan detail buku.
 - Mengajukan peminjaman satu buku per request.
 - Membatalkan request miliknya yang masih Pending.
 - Melihat buku yang sedang dipinjam, tanggal jatuh tempo, overdue, dan riwayat miliknya sendiri.
+
+Akun yang belum memverifikasi email tetap dapat login, namun hanya diizinkan mengakses halaman notice verifikasi email, kirim ulang tautan verifikasi, halaman profil (untuk memperbaiki email), dan logout. Seluruh fitur bisnis (dashboard, peminjaman, pembayaran denda, petugas, dan admin) dilindungi middleware `verified`.
 
 Semua pemeriksaan kepemilikan transaksi wajib dilakukan di server.
 
 ## 4. Ruang Lingkup MVP
 
 ### 4.1 Autentikasi dan akun
-- Register publik, login, logout, lupa/reset password melalui mekanisme Laravel.
-- Ketentuan panjang password (registrasi, ubah password profil, reset password, dan pembuatan akun oleh Admin) wajib minimal 15 karakter dan maksimal 64 karakter sesuai standar NIST Special Publication 800-63B Revision 4.
+
+#### 4.1.1 Ketentuan Umum & Password
+- Register publik, login, logout, verifikasi email dua tahap, undangan akun, lupa/reset password via OTP, dan perubahan email tertunda mengikuti mekanisme keamanan Laravel yang diperkeras.
+- Ketentuan panjang password (registrasi, penerimaan undangan, ubah password profil, reset password, dan konfirmasi perubahan email) wajib minimal 15 karakter dan maksimal 64 karakter sesuai standar NIST Special Publication 800-63B Revision 4.
 - Password menggunakan Laravel Hash (Argon2id atau Bcrypt yang kompatibel dan dikalibrasi dengan cryptographic random salt unik per pengguna).
-- Email unik, validasi server-side, rate limiting bertingkat (maksimal 3 percobaan gagal per sesi dengan durasi lockout bertingkat: Tier 1 selama 1 menit, Tier 2 selama 5 menit, Tier 3 selama 15 menit, dan Tier 4+ selama 1 jam), serta pesan login gagal generik.
+- Email unik di level database (`users.email` unique index), validasi server-side, rate limiting bertingkat pada login (maksimal 3 percobaan gagal per sesi dengan durasi lockout bertingkat: Tier 1 selama 1 menit, Tier 2 selama 5 menit, Tier 3 selama 15 menit, dan Tier 4+ selama 1 jam), serta pesan login gagal generik.
 - Session diregenerasi setelah login dan diinvalidasi saat logout.
-- Status akun `active` atau `inactive`.
-- Akun baru langsung `active`.
-- Register publik selalu membuat role `anggota`; role/status ditentukan server, bukan browser.
-- Register tidak dianggap sebagai verifikasi kepemilikan email. Verifikasi email bukan bagian MVP.
+- Status akun terdiri dari `active`, `inactive`, atau `invited`. Akun `inactive` dan `invited` ditolak saat login dengan pesan generik.
 - Admin/Petugas tidak dapat dibuat melalui register publik.
+
+#### 4.1.2 Registrasi Publik & Anti-Enumerasi
+- Register publik selalu menetapkan role `anggota`, status `active`, dan `email_verified_at = NULL` di sisi server; role/status tidak pernah diterima dari browser.
+- Perketat seluruh endpoint publik (`POST /register`, `POST /email/verification-notification`, dan `POST /forgot-password`) dengan respons generik, pengiriman email asinkron melalui queue, dan rate limit berbasis hash email yang berlaku identik bagi email terdaftar maupun tidak terdaftar.
+- Pada registrasi publik, email duplikat tetap ditolak di server tanpa membuat akun baru dan tetap dilindungi unique index database untuk mencegah race condition; tangkap `UniqueConstraintViolationException` di controller agar tetap mengembalikan respons redirect dan pesan generik yang sama.
+- Jika email yang didaftarkan ternyata sudah terdaftar, kirimkan notifikasi percobaan pendaftaran ke alamat email lama secara diam-diam dengan cooldown per email (berlaku seragam baik untuk email terdaftar maupun tidak terdaftar).
+- Jalankan komputasi `Hash::make()` sebelum pemeriksaan keberadaan email agar waktu respons untuk email baru dan email yang sudah terdaftar tetap setara (mitigasi timing attack).
+- Di halaman Profil yang hanya dapat diakses setelah login, pesan validasi `"Alamat email sudah digunakan oleh akun lain."` tetap dipertahankan karena membantu pengguna yang terautentikasi memperbaiki input tanpa membuka permukaan enumerasi publik.
+
+#### 4.1.3 Verifikasi Email Dua Tahap (A2 + "Saya Tidak Mendaftar")
+- Menggunakan tautan bertanda tangan (`signed:relative`, masa berlaku 60 menit) yang dikirim melalui queue.
+- Alur verifikasi wajib benar-benar dua tahap (tahan terhadap link scanner dan lintas perangkat):
+  - `GET /email/verify/{id}/{hash}` hanya menampilkan halaman konfirmasi berisi nama akun dan waktu pendaftaran (tanpa mengubah data apa pun), dengan header `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, dan tanpa resource eksternal.
+  - `POST /email/verify/{id}/{hash}` memvalidasi ulang tautan bertanda tangan (`signed:relative`), masa berlaku, kecocokan hash email (`sha1`), token CSRF, dan status `active`, lalu menandai `email_verified_at = now()` secara idempoten, mencatat audit log, dan mengarahkan ke halaman login tanpa auto-login.
+- Halaman konfirmasi menyediakan tombol aksi terpisah `POST /email/verify/{id}/{hash}/cancel` (**"Saya tidak mendaftar"**) yang juga bertanda tangan dan dilindungi CSRF untuk membatalkan/menghapus akun yang **belum terverifikasi** (`email_verified_at IS NULL` dan `status = active`), bukan efek samping saat membuka tautan GET. Aksi ini wajib ditolak jika akun sudah terverifikasi atau berstatus `invited`.
+- Pengguna lama (sebelum fitur verifikasi email diterapkan) di-backfill dengan `email_verified_at = now()` lewat migration; akun admin awal dari seeder dibuat berstatus `active` dan terverifikasi.
+- Middleware `verified` mengunci seluruh route bisnis (`dashboard`, `my-loans`, `fines`, `loans`, `admin/*`); akun belum terverifikasi hanya dapat mengakses halaman notice verifikasi, kirim ulang verifikasi, profil, dan logout.
+
+#### 4.1.4 Undangan Akun oleh Admin (2C + Kode Aktivasi Out-of-Band)
+- Admin tidak menetapkan atau mengetahui password awal pengguna yang diundang; formulir Admin meminta input email dua kali (`email_confirmation`) untuk mencegah kesalahan ketik.
+- Akun yang diundang dibuat dengan status `invited`, `email_verified_at = NULL`, dan kolom password diisi hash acak yang tidak dapat dipakai login (`Hash::make(Str::random(64))`).
+- Token undangan acak 64-byte disimpan sebagai hash SHA-256 pada tabel `user_invitations`, berlaku 48 jam, dan sekali pakai.
+- **Kode aktivasi di luar email (out-of-band):** kode 8 karakter alfanumerik dari CSPRNG disimpan sebagai HMAC-SHA256 (`APP_KEY`) dan ditampilkan satu kali kepada Admin setelah pembuatan/kirim ulang undangan (tidak pernah dikirim lewat email dan tidak dicatat ke log). Kode ini **wajib** untuk role `admin`, **opsional** (checkbox) untuk role `petugas`, dan tidak dipakai untuk `anggota`. Maksimal 5 kali salah input kode sebelum undangan hangus.
+- Penerimaan undangan berjalan dua tahap (`GET /invitation/{token}` menampilkan form pembuatan password + field kode aktivasi bila diwajibkan dengan header `no-store`/`no-referrer`; `POST /invitation/{token}` memvalidasi ulang token, kedaluwarsa, dan kode aktivasi), lalu dalam satu transaksi DB menyimpan password baru, menandai `email_verified_at = now()`, mengubah status menjadi `active`, menghapus token undangan, mencatat audit log, dan mengirim notifikasi penerimaan undangan ke Admin pengundang. Pengguna diarahkan ke login tanpa auto-login.
+- Admin dapat mengirim ulang undangan (mengganti token & kode aktivasi lama serta mereset penghitung percobaan) atau membatalkan undangan untuk akun yang masih berstatus `invited`.
+
+#### 4.1.5 Lupa Password dengan OTP 6 Digit (3A)
+- Alur terdiri dari 3 langkah: input email → verifikasi kode OTP 6 digit → simpan password baru.
+- OTP berupa 6 digit numerik yang dihasilkan CSPRNG (`random_int(0, 999999)`), disimpan sebagai hash `HMAC-SHA256` dengan menyertakan `purpose`, `user_id`, dan kode (`hash_hmac('sha256', "{$purpose}|{$userId}|{$code}", config('app.key'))`), serta dibandingkan menggunakan `hash_equals()` di dalam `DB::transaction()` + `lockForUpdate()`.
+- Batasan OTP: masa berlaku 10 menit, sekali pakai, maksimal 5 kali salah per OTP (setelah ke-5 OTP dihapus), cooldown kirim ulang 60 detik, serta batas kirim maksimal 5 kali/jam dan 10 kali/hari per email di `RateLimiter` berbasis hash email (berlaku identik untuk email terdaftar dan tidak terdaftar).
+- Tujuan OTP dipisahkan melalui enum `OtpPurpose` (`password_reset`) agar kode tidak dapat dipakai lintas fitur.
+- Respons `POST /forgot-password`, `POST /forgot-password/resend`, dan `POST /forgot-password/verify` selalu generik sehingga tidak membocorkan apakah email terdaftar, `inactive`, `invited`, atau sedang cooldown; respons `429` hanya diberlakukan pada throttle per IP.
+- Setelah OTP terverifikasi: OTP langsung dihapus, session diregenerasi (`session()->regenerate()`), lalu token reset broker Laravel (`passwords.users.expire = 15` menit) dibuat dan disimpan di **session** (tidak pernah di URL atau query string).
+- Saat password baru disimpan: seluruh session aktif pengguna dihapus, `remember_token` dirotasi, data session reset dibersihkan, dan jika `email_verified_at IS NULL` serta snapshot `sent_to_email` cocok dengan `users.email` saat ini maka email akun otomatis ditandai terverifikasi (`markEmailAsVerified()`). Aktivitas dicatat di audit log dan notifikasi keamanan dikirim.
+- OTP reset yang masih aktif otomatis dibatalkan apabila password diubah dari profil, perubahan email dikonfirmasi, akun menjadi `inactive`, atau berstatus `invited`.
+
+#### 4.1.6 Perubahan Email Tertunda & Notifikasi Keamanan (5A)
+- Perubahan alamat email di Profil mewajibkan `current_password`. Alamat email akun (`users.email`) **tidak langsung berubah** saat pengajuan; permintaan disimpan pada `email_change_requests` (berlaku 60 menit) dengan dua token acak independen (`confirm_token_hash` dan `cancel_token_hash` SHA-256). Permintaan baru menimpa permintaan tertunda sebelumnya.
+- Tautan konfirmasi dikirim ke alamat email baru; apabila alamat email lama sudah terverifikasi, notifikasi pemberitahuan (dengan alamat baru disamarkan, mis. `b***@gmail.com`) beserta tautan **"Batalkan permintaan"** dikirim ke alamat lama.
+- **Konfirmasi alamat baru:** mensyaratkan pengguna login sebagai pemilik permintaan (`auth`, `active`), validasi ulang `signed:relative`, serta **autentikasi ulang (`current_password`) pada `POST` final** dengan throttle ketat (`5/menit` per user+IP). Di dalam `DB::transaction()` dengan `lockForUpdate()` pada baris permintaan pending, sistem memastikan permintaan masih pending, terikat ke pengguna yang sedang login, token belum dipakai dan belum kedaluwarsa, memeriksa ulang keunikan email (serta menangkap `UniqueConstraintViolationException`), lalu secara atomik memperbarui `users.email`, menandai `email_verified_at = now()`, merotasi `remember_token`, menghapus permintaan pending, menghapus OTP dan token reset password lama, mengakhiri seluruh session lain milik pengguna, mencatat audit log, dan mengirim notifikasi keamanan ke alamat lama.
+- **Pembatalan dari email lama:** wajib dua tahap (aman dibuka dari kotak masuk lama tanpa login): `GET /email/change/cancel/{token}` hanya menampilkan halaman konfirmasi (`Cache-Control: no-store`, `Referrer-Policy: no-referrer`); `POST /email/change/cancel/{token}` memvalidasi ulang `signed:relative` dan `cancel_token_hash` yang kedaluwarsa & sekali pakai dengan `lockForUpdate()`, lalu menghapus permintaan yang masih pending dan mencatat audit log tanpa mengubah email atau status akun. Jika permintaan sudah tidak ada/kedaluwarsa, tampilkan pesan netral.
+- **Notifikasi keamanan (`SecurityAlertNotification`, `ShouldQueue`):** dikirim ke email akun (atau alamat lama untuk kasus perubahan email) saat: (1) reset password via OTP berhasil, (2) ubah password di profil berhasil, (3) permintaan perubahan email diajukan (jika alamat lama terverifikasi), dan (4) perubahan email selesai dikonfirmasi. Email hanya memuat jenis perubahan, waktu (WIB), IP yang disamarkan, ringkasan perangkat/browser, dan arahan menghubungi admin — tidak pernah memuat password, OTP, atau token.
 
 ### 4.2 Manajemen buku dan kategori
 Admin dapat CRUD buku dan kategori, mengunggah/mengganti cover, dan melihat total stok, stok tersedia, serta jumlah buku yang sedang dipinjam.
@@ -187,13 +234,16 @@ CSV harus menangani CSV Formula Injection, khususnya nilai yang diawali `=`, `+`
 Catat aktivitas penting:
 - Perubahan buku/kategori.
 - Perubahan status akun.
-- Pembuatan akun Petugas/Admin.
+- Pembuatan, pengiriman ulang, pembatalan, dan penerimaan undangan akun Admin/Petugas/Anggota.
+- Verifikasi email serta pembatalan akun yang belum terverifikasi.
+- Permintaan OTP lupa password, verifikasi OTP, dan reset password.
+- Pengajuan, konfirmasi, dan pembatalan permintaan perubahan email serta perubahan password profil.
 - Pengajuan request.
 - Approval/rejection.
 - Pembatalan request.
 - Konfirmasi pengembalian.
 
-Data minimal: aktor, action, jenis/ID objek, metadata terbatas, IP jika tersedia, user-agent terbatas, timestamp. Audit log hanya dapat dibaca role berwenang dan tidak dapat diubah pengguna biasa. Jangan mencatat password, reset token, session ID, atau rahasia.
+Data minimal: aktor, action, jenis/ID objek, metadata terbatas, IP jika tersedia, user-agent terbatas, timestamp. Audit log hanya dapat dibaca role berwenang dan tidak dapat diubah pengguna biasa. Jangan mencatat password, kode aktivasi out-of-band, OTP, token undangan, token perubahan email, reset token, session ID, atau rahasia.
 
 ## 5. Aturan Bisnis dan Edge Cases
 
@@ -322,12 +372,13 @@ Dashboard anggota menampilkan ringkasan Pending/Borrowed/Overdue dan daftar buku
 - `role_id` BIGINT FK roles
 - `name` VARCHAR(150)
 - `email` VARCHAR(150) unik
+- `email_verified_at` TIMESTAMP nullable
 - `password` VARCHAR(255) hash
-- `status` (`active`, `inactive`)
+- `status` (`active`, `inactive`, `invited`)
 - `remember_token` sesuai Laravel
 - timestamps
 
-Gunakan struktur reset password bawaan Laravel sesuai versi yang dipilih.
+Gunakan struktur reset password bawaan Laravel (`password_reset_tokens`) sesuai versi yang dipilih sebagai broker token setelah verifikasi OTP berhasil.
 
 ### 8.3 `categories`
 - `id` BIGINT PK
@@ -384,7 +435,40 @@ Index yang dipertimbangkan: `(member_id, status)`, `(book_id, status)`, `(due_at
 
 Metadata harus dibatasi dan tidak berisi rahasia.
 
-### 8.7 Relasi
+### 8.7 `one_time_codes`
+- `id` BIGINT PK
+- `user_id` BIGINT FK users, cascade delete
+- `purpose` VARCHAR(50) (mis. `password_reset`)
+- `sent_to_email` VARCHAR(150)
+- `code_hash` VARCHAR(64) (`HMAC-SHA256`)
+- `attempts` TINYINT UNSIGNED default 0
+- `expires_at` TIMESTAMP indexed
+- `last_sent_at` TIMESTAMP
+- timestamps
+- Unique index pada `(user_id, purpose)`.
+
+### 8.8 `user_invitations`
+- `id` BIGINT PK
+- `user_id` BIGINT unik FK users, cascade delete
+- `invited_by` BIGINT nullable FK users, null on delete
+- `token_hash` VARCHAR(64) unik (`SHA-256`)
+- `activation_code_hash` VARCHAR(64) nullable (`HMAC-SHA256`)
+- `activation_attempts` TINYINT UNSIGNED default 0
+- `expires_at` TIMESTAMP indexed
+- `accepted_at` TIMESTAMP nullable
+- timestamps
+
+### 8.9 `email_change_requests`
+- `id` BIGINT PK
+- `user_id` BIGINT unik FK users, cascade delete
+- `old_email` VARCHAR(150)
+- `new_email` VARCHAR(150)
+- `confirm_token_hash` VARCHAR(64) unik (`SHA-256`)
+- `cancel_token_hash` VARCHAR(64) unik (`SHA-256`)
+- `expires_at` TIMESTAMP indexed
+- timestamps
+
+### 8.10 Relasi
 - roles 1:N users.
 - users 1:N loans melalui member_id.
 - users 1:N loans melalui approved_by.
@@ -393,6 +477,9 @@ Metadata harus dibatasi dan tidak berisi rahasia.
 - categories 1:N books.
 - books 1:N loans.
 - users 1:N activity_logs.
+- users 1:N one_time_codes.
+- users 1:0..1 user_invitations (sebagai penerima undangan) dan 1:N melalui `invited_by`.
+- users 1:0..1 email_change_requests.
 
 Tidak ada `loan_items` karena satu request hanya satu buku.
 
@@ -453,10 +540,21 @@ Tidak ada `loan_items` karena satu request hanya satu buku.
 - Backup dan uji restore.
 
 ### Logging
-- Jangan log password, token reset, session ID, atau secret.
+- Jangan log password, kode aktivasi out-of-band, OTP, token undangan, token perubahan email, reset token, session ID, atau secret.
 - Catat aktivitas minimum yang diperlukan.
 - Batasi akses audit log.
 - Jangan tampilkan stack trace/query internal ke pengguna.
+
+### Arsitektur Tautan, Proxy, Cookie & Mailer (Mode Demo & Attack-Defense)
+Untuk mendukung permainan attack-defense pada dua skenario akses (**Wi-Fi kampus lokal HTTP** dan **akses jarak jauh HTTPS via Cloudflare Tunnel**):
+- **Trusted Proxies (`trustProxies`):** percayai hanya alamat IP proxy yang benar-benar digunakan `cloudflared` saat terhubung ke Laravel (misalnya `127.0.0.1,::1` atau dari env `TRUSTED_PROXIES`, dilarang memakai wildcard `*`), dan pastikan header IP klien (`X-Forwarded-For`) serta protokol (`X-Forwarded-Proto`) diteruskan dengan benar. Pada mode Wi-Fi langsung tanpa reverse proxy, `TRUSTED_PROXIES` wajib dikosongkan agar klien tidak dapat memalsukan header IP.
+- **Cookie `Secure` & HSTS:** atur `SESSION_SECURE_COOKIE` sesuai mode akses (`true` untuk Cloudflare Tunnel HTTPS; `false` untuk Wi-Fi HTTP agar session cookie tetap berfungsi di browser). Middleware keamanan wajib hanya mengirim header `Strict-Transport-Security` (HSTS) ketika `$request->isSecure()` bernilai `true`.
+- **Origin Kanonis Tautan & `signed:relative`:**
+  - Gunakan `trustHosts()` untuk membatasi header `Host` yang diterima aplikasi (dari `APP_URL` dan `TRUSTED_HOSTS`).
+  - Gunakan `URL::forceRootUrl(config('app.url'))` (serta `URL::forceScheme('https')` bila `APP_URL` menggunakan skema `https://`) untuk menentukan origin tautan email secara kanonis dari worker queue. **Dilarang** membuat tautan email dari nilai header `Host` request.
+  - Gunakan `signed:relative` pada seluruh tautan bertanda tangan. **Catatan penting:** `signed:relative` memungkinkan signature berlaku lintas host, tetapi **tidak menentukan origin tautan** (dan tetap menandatangani path URL). Karena `APP_URL` hanya menyediakan satu origin, pilih URL kanonis secara eksplisit untuk setiap sesi permainan atau siapkan profil konfigurasi LAN dan Cloudflare Tunnel secara terpisah dengan root path yang seragam.
+- **Mailer & Antrean:** gunakan Gmail SMTP dengan akun khusus permainan dan App Password (dicabut pasca-permainan), seluruh notifikasi wajib dikirim asinkron melalui queue worker, lindungi dengan batas kuota pengiriman global harian (`MAIL_DAILY_GLOBAL_LIMIT`, default `300`), serta sediakan fallback **Mailpit** lokal dengan UI web yang dibatasi (hanya panitia) apabila jaringan Wi-Fi memblokir port SMTP 587.
+- **Halaman Sensitif:** seluruh halaman `GET` yang membawa token atau signature di URL (konfirmasi verifikasi email, form penerimaan undangan, konfirmasi/pembatalan perubahan email) wajib mengembalikan header `Cache-Control: no-store` dan `Referrer-Policy: no-referrer`.
 
 ## 10. Non-Functional Requirements
 
@@ -472,13 +570,17 @@ Tidak ada `loan_items` karena satu request hanya satu buku.
 ## 11. Acceptance Criteria
 
 ### Authentication
-- Register membuat Anggota Active.
+- Register membuat Anggota `active` dengan `email_verified_at = NULL`, mengembalikan respons generik tanpa membocorkan status pendaftaran email, tidak membuat user duplikat pada email yang sudah terdaftar (tetap terlindungi unique index DB dan penanganan `UniqueConstraintViolationException`), serta mengirim notifikasi percobaan ke alamat lama secara diam-diam dengan cooldown.
 - Manipulasi request tidak dapat membuat Admin/Petugas.
-- Email duplikat ditolak.
+- Verifikasi email berjalan dua tahap (`GET` hanya halaman konfirmasi `no-store`/`no-referrer`; `POST` memvalidasi ulang `signed:relative`, masa berlaku, hash email, dan status `active`). Tombol `POST` "Saya tidak mendaftar" hanya menghapus akun yang belum terverifikasi.
+- Undangan akun Admin/Petugas tidak menyimpan password dari Admin, memerlukan input email 2 kali, kode aktivasi out-of-band wajib untuk Admin (opsional untuk Petugas), token kedaluwarsa 48 jam dan sekali pakai, serta mengaktifkan dan memverifikasi akun secara atomik.
+- Lupa password memakai OTP 6 digit (kedaluwarsa 10 menit, sekali pakai, maks. 5 salah, cooldown 60 detik, maks. 5/jam & 10/hari, `purpose` terpisah di HMAC), respons generik tanpa membocorkan status akun, token broker disimpan di session, dan reset berhasil otomatis menandai email terverifikasi jika cocok dengan `sent_to_email`.
+- Perubahan email tertunda tidak mengubah `users.email` sebelum alamat baru dikonfirmasi dalam keadaan login + `current_password` pada `POST` final secara atomik (`lockForUpdate`), dan pembatalan dari alamat lama berjalan dua tahap dengan token kedaluwarsa & sekali pakai tanpa mengubah email/status akun.
+- Notifikasi keamanan terkirim pada perubahan/reset password dan pengajuan/konfirmasi perubahan email tanpa memuat rahasia.
 - Password disimpan sebagai hash.
 - Login gagal menggunakan pesan generik.
 - Rate limiting berfungsi.
-- Akun Inactive tidak dapat login.
+- Akun `inactive` dan `invited` tidak dapat login.
 - Session diregenerasi saat login dan diinvalidasi saat logout.
 
 ### Katalog
@@ -525,7 +627,13 @@ Tidak ada `loan_items` karena satu request hanya satu buku.
 
 ## 12. Strategi Pengujian
 
-**Authentication:** register valid, email duplikat, manipulasi role/status, password hashing, login valid/invalid, rate limit, akun inactive, logout/session invalidation, reset password.
+**Authentication:**
+- Registrasi valid, respons generik identik bagi email terdaftar dan tidak terdaftar, tidak terciptanya user duplikat, penanganan `UniqueConstraintViolationException`, serta cooldown notifikasi percobaan yang berlaku pada kedua kondisi; manipulasi role/status dan password hashing.
+- Verifikasi email dua tahap (`GET` tidak memverifikasi, `POST` memvalidasi ulang `signed:relative`/kedaluwarsa/hash, middleware `verified`, tombol `POST` "Saya tidak mendaftar" untuk akun belum terverifikasi dan ditolak untuk akun terverifikasi).
+- Undangan Admin/Petugas (token 48 jam, sekali pakai, penolakan login/OTP akun `invited`, kode aktivasi out-of-band wajib untuk Admin dan opsional untuk Petugas, batas 5 salah, notifikasi ke Admin).
+- OTP lupa password (respons generik identik, kedaluwarsa 10 menit, sekali pakai, maks. 5 salah, cooldown & kuota per email berlaku untuk email terdaftar dan tidak terdaftar, isolasi `purpose` HMAC, verifikasi email otomatis saat reset berhasil, token di session bukan URL, invalidasi seluruh session).
+- Perubahan email tertunda (`current_password` di `POST` final, wajib login sebagai pemilik permintaan, atomisitas `lockForUpdate`, pembatalan dua tahap dari email lama tanpa mengubah email/status akun, notifikasi keamanan tanpa membocorkan token/password).
+- Login valid/invalid, rate limit, akun `inactive`/`invited`, logout/session invalidation, serta konfigurasi `trustProxies`, cookie `Secure`, dan HSTS kondisional.
 
 **Authorization:** Guest ke halaman privat, Anggota ke endpoint Admin/Petugas, Petugas ke fungsi Admin terlarang, Anggota A mengakses transaksi B, manipulasi ID, session aktif akun inactive.
 
@@ -543,6 +651,7 @@ Test otomatis bukan bukti bahwa sistem bebas kerentanan.
 4. **Milestone 4 — Pengembalian & Dashboard:** konfirmasi pengembalian, pencegahan pengembalian ganda, dashboard role, buku aktif, riwayat.
 5. **Milestone 5 — Laporan & Audit:** audit log, laporan filter, print view, CSV aman.
 6. **Milestone 6 — Security Review:** regression test, route/middleware/policy review, mass assignment, upload, query, privilege DB, backup/restore, dokumentasi.
+7. **Milestone 7 — Email Verification, Admin Invitation, Password OTP & Pending Email Change:** verifikasi email dua tahap (A2 + batal daftar), undangan admin out-of-band (2C), OTP lupa password 6 digit (3A), perubahan email tertunda & notifikasi keamanan (5A), anti-enumerasi endpoint publik, serta konfigurasi attack-defense (Gmail SMTP + Wi-Fi/Cloudflare Tunnel).
 
 ## 14. Di Luar MVP
 
@@ -550,8 +659,8 @@ Test otomatis bukan bukti bahwa sistem bebas kerentanan.
 - PDF/EPUB reader.
 - Reading progress.
 - Peminjaman digital.
-- OTP dan verifikasi email.
-- Notifikasi email/SMS/WhatsApp.
+- Notifikasi SMS/WhatsApp.
+- Tombol penguncian akun otomatis ("Bukan saya, amankan akun") dari email peringatan keamanan (Opsi 5C).
 - Pelunasan denda tunai di loket dan pembebasan denda (`waived`) oleh Petugas/Admin.
 - Multi-cabang.
 - Manajemen rak kompleks.
@@ -566,8 +675,14 @@ Test otomatis bukan bukti bahwa sistem bebas kerentanan.
 | Kuota aktif | 3 transaksi (`pending` + `borrowed`) |
 | Buku sama | Tidak boleh ada transaksi aktif ganda |
 | Durasi pinjam | 7 hari sejak approval |
-| Status akun saat register | `active` |
+| Status akun saat register | `active` (`email_verified_at = NULL`, wajib verifikasi untuk fitur bisnis) |
 | Role register publik | `anggota` |
+| Anti-enumerasi endpoint publik | Respons generik pada register, resend verifikasi, dan forgot password; profil tetap tampilkan validasi duplikat |
+| Metode verifikasi email | Tautan `signed:relative` dua tahap (`GET` konfirmasi → `POST` verifikasi / `POST` "Saya tidak mendaftar") |
+| Pembuatan akun oleh Admin | Alur undangan (2C) tanpa password dari Admin; kode aktivasi out-of-band wajib untuk Admin, opsional untuk Petugas |
+| Lupa password | OTP 6 digit (10 menit, sekali pakai, maks. 5 salah, cooldown 60d, 5/jam, 10/hari) + auto-verify email bila cocok |
+| Perubahan email profil | Tertunda di `email_change_requests` hingga dikonfirmasi (wajib login + `current_password` di `POST` final); pembatalan dua tahap dari email lama |
+| Notifikasi keamanan & mailer | Email peringatan keamanan pada perubahan/reset password & ganti email; Gmail SMTP via queue (fallback Mailpit) |
 | Katalog Guest | Publik |
 | Pending mengurangi stok | Tidak |
 | Overdue | Dihitung otomatis |

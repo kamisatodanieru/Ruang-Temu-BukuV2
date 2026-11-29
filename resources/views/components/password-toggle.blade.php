@@ -1,7 +1,7 @@
 @props(['target'])
 
 <button type="button"
-        onclick="togglePasswordVisibility('{{ $target }}', this)"
+        data-password-toggle="{{ $target }}"
         aria-label="Lihat kata sandi"
         title="Lihat kata sandi"
         class="absolute inset-y-0 right-0 flex items-center pr-3.5 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 focus:outline-none transition-colors duration-200 group">

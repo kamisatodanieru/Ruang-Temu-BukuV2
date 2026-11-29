@@ -6,6 +6,7 @@ use Database\Factories\TagFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Str;
 
 class Tag extends Model
@@ -35,10 +36,17 @@ class Tag extends Model
             return $existing;
         }
 
-        return static::query()->create([
-            'name' => $cleanName,
-            'slug' => $slug,
-        ]);
+        try {
+            return static::query()->create([
+                'name' => $cleanName,
+                'slug' => $slug,
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            return static::query()
+                ->where('slug', $slug)
+                ->orWhere('name', $cleanName)
+                ->firstOrFail();
+        }
     }
 
     public function books(): BelongsToMany

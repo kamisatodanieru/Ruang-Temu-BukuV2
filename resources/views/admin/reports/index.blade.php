@@ -63,11 +63,11 @@
                     </div>
 
                     <div class="flex items-center gap-2.5">
-                        <button type="button" onclick="window.print()"
+                        <button type="button" data-action="print-page"
                                 class="inline-flex items-center px-4 py-2 rounded-xl text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50">
                             Cetak Laporan
                         </button>
-                        <a href="{{ route('admin.reports.export', request()->query()) }}"
+                        <a href="{{ route('admin.reports.export', array_filter($filters, static fn (string $v): bool => $v !== '')) }}"
                            class="inline-flex items-center px-4 py-2 rounded-xl text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm">
                             Unduh CSV
                         </a>

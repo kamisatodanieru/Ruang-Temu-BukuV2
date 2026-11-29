@@ -29,4 +29,20 @@ class FinePolicy
             && $actor->isActive()
             && $fine->member_id === $actor->id;
     }
+
+    /**
+     * Admin dan Petugas aktif dapat mencatat pelunasan denda tunai di loket.
+     */
+    public function recordCashPayment(User $actor, Fine $fine): bool
+    {
+        return ($actor->isAdmin() || $actor->isPetugas()) && $actor->isActive();
+    }
+
+    /**
+     * Hanya Admin aktif yang berwenang membebaskan tagihan denda anggota (segregation of duties).
+     */
+    public function waive(User $actor, Fine $fine): bool
+    {
+        return $actor->isAdmin() && $actor->isActive();
+    }
 }

@@ -48,11 +48,14 @@ class ProfileController extends Controller
 
         $user->save();
 
-        if ($emailChanged) {
-            DB::table('password_reset_tokens')->where('email', $oldEmail)->delete();
-        }
-
         if ($emailChanged || $passwordChanged) {
+            DB::table('password_reset_tokens')
+                ->whereIn('email', array_values(array_unique([
+                    mb_strtolower($oldEmail),
+                    mb_strtolower($user->email),
+                ])))
+                ->delete();
+
             $request->session()->regenerate();
 
             DB::table('sessions')

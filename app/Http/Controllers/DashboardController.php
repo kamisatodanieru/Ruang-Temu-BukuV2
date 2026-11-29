@@ -60,9 +60,10 @@ class DashboardController extends Controller
             ->get();
 
         $recentLogs = ActivityLog::query()
-            ->select(['id', 'user_id', 'action', 'description', 'created_at'])
+            ->select(['id', 'user_id', 'action', 'description', 'ip_address', 'created_at'])
             ->with('user:id,name,email')
             ->latest('created_at')
+            ->latest('id')
             ->limit(8)
             ->get();
 
@@ -107,20 +108,11 @@ class DashboardController extends Controller
             ->limit(6)
             ->get();
 
-        $recentLogs = ActivityLog::query()
-            ->select(['id', 'user_id', 'action', 'description', 'created_at'])
-            ->where('action', 'like', 'loan.%')
-            ->with('user:id,name,email')
-            ->latest('created_at')
-            ->limit(6)
-            ->get();
-
         return view('dashboard.index', [
             'user' => $user,
             'stats' => $stats,
             'pendingQueue' => $pendingQueue,
             'returnQueue' => $returnQueue,
-            'recentLogs' => $recentLogs,
         ]);
     }
 

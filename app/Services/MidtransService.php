@@ -24,6 +24,13 @@ class MidtransService
         Config::$isProduction = (bool) config('midtrans.is_production', false);
         Config::$isSanitized = (bool) config('midtrans.is_sanitized', true);
         Config::$is3ds = (bool) config('midtrans.is_3ds', true);
+        Config::$curlOptions = [
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => 10,
+            CURLOPT_HTTPHEADER => [
+                'Accept: application/json',
+            ],
+        ];
     }
 
     /**

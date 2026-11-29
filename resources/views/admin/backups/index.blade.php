@@ -211,7 +211,7 @@
 
                                         <form method="POST" action="{{ route('admin.backups.destroy', $backup['filename']) }}"
                                               class="inline"
-                                              onsubmit="return confirm('Hapus arsip {{ $backup['filename'] }} secara permanen?');">
+                                              data-confirm="Hapus arsip {{ $backup['filename'] }} secara permanen?">
                                             @csrf
                                             @method('DELETE')
                                             <button type="submit"

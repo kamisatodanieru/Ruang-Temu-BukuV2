@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Vite;
 use Symfony\Component\HttpFoundation\Response;
 
 class SecurityHeadersMiddleware
@@ -13,6 +14,8 @@ class SecurityHeadersMiddleware
      */
     public function handle(Request $request, Closure $next): Response
     {
+        $nonce = Vite::useCspNonce();
+
         $response = $next($request);
 
         if (function_exists('header_remove')) {
@@ -22,7 +25,7 @@ class SecurityHeadersMiddleware
 
         $csp = implode('; ', [
             "default-src 'self'",
-            "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://app.sandbox.midtrans.com https://app.midtrans.com https://api.sandbox.midtrans.com https://api.midtrans.com",
+            "script-src 'self' 'nonce-{$nonce}' https://app.sandbox.midtrans.com https://app.midtrans.com https://api.sandbox.midtrans.com https://api.midtrans.com",
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
             "font-src 'self' https://fonts.gstatic.com data:",
             "img-src 'self' data: blob: https:",
@@ -49,7 +52,7 @@ class SecurityHeadersMiddleware
             if (! $updatedCookie->isHttpOnly()) {
                 $updatedCookie = $updatedCookie->withHttpOnly(true);
             }
-            if ($request->isSecure() && ! $updatedCookie->isSecure()) {
+            if (($request->isSecure() || (bool) config('session.secure')) && ! $updatedCookie->isSecure()) {
                 $updatedCookie = $updatedCookie->withSecure(true);
             }
             if ($updatedCookie !== $cookie) {

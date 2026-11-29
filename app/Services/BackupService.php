@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Models\User;
+use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -17,6 +19,8 @@ class BackupService
     private const SQL_HEADER_MARKER = '-- RUANG TEMU BUKU SQL BACKUP DUMP';
 
     private const SQL_FOOTER_MARKER = '-- END OF RUANG TEMU BUKU BACKUP DUMP';
+
+    private bool $backupLockHeld = false;
 
     /**
      * Validasi ketat nama file backup untuk mencegah Path Traversal.
@@ -46,133 +50,182 @@ class BackupService
      */
     public function createBackup(string $type = 'full', ?User $actor = null): array
     {
-        $type = strtolower(trim($type));
-        if (! in_array($type, ['full', 'db'], true)) {
-            throw new InvalidArgumentException('Tipe backup tidak valid. Gunakan "full" atau "db".');
-        }
+        return $this->runWithBackupLock(function () use ($type, $actor): array {
+            $normalizedType = strtolower(trim($type));
+            if (! in_array($normalizedType, ['full', 'db'], true)) {
+                throw new InvalidArgumentException('Tipe backup tidak valid. Gunakan "full" atau "db".');
+            }
 
-        $timestamp = now()->format('Ymd-His');
-        $uniqueSuffix = strtolower(Str::random(6));
-        $filename = "backup-rtb-{$timestamp}-{$uniqueSuffix}-{$type}.zip";
+            $password = $this->archivePassword();
+            $requireEncryption = (bool) config('library.backup.require_encryption', app()->environment('production'));
+            if ($requireEncryption && $password === '') {
+                throw new RuntimeException('Kata sandi enkripsi cadangan (BACKUP_ARCHIVE_PASSWORD) wajib diatur.');
+            }
+            $isEncrypted = $password !== '';
 
-        $dump = $this->generateDatabaseDump();
-        $sqlContent = $dump['sql'];
+            $timestamp = now()->format('Ymd-His');
+            $uniqueSuffix = strtolower(Str::random(6));
+            $filename = "backup-rtb-{$timestamp}-{$uniqueSuffix}-{$normalizedType}.zip";
 
-        $filesChecksum = [
-            'database.sql' => hash('sha256', $sqlContent),
-        ];
+            $tempSqlPath = $this->createTempFilePath('rtb_sql_');
+            $tempZipPath = $this->createTempFilePath('rtb_backup_');
 
-        /** @var array<string, string> $coverPayloads */
-        $coverPayloads = [];
-
-        if ($type === 'full' && Storage::disk('public')->exists('covers')) {
-            $coverFiles = Storage::disk('public')->files('covers');
-            foreach ($coverFiles as $coverFile) {
-                $safeBase = basename($coverFile);
-                if ($safeBase === '' || str_starts_with($safeBase, '.')) {
-                    continue;
+            try {
+                $dump = $this->writeDatabaseDumpToFile($tempSqlPath);
+                $sqlHash = hash_file('sha256', $tempSqlPath);
+                if ($sqlHash === false) {
+                    throw new RuntimeException('Gagal menghitung checksum berkas basis data sementara.');
                 }
 
-                $content = Storage::disk('public')->get($coverFile);
-                if ($content === null) {
-                    continue;
+                $filesChecksum = [
+                    'database.sql' => $sqlHash,
+                ];
+
+                /** @var list<array{entry: string, path: string|null, bytes: string|null}> $coverSources */
+                $coverSources = [];
+
+                $publicDisk = Storage::disk('public');
+                if ($normalizedType === 'full' && $publicDisk->exists('covers')) {
+                    $coverFiles = $publicDisk->files('covers');
+                    foreach ($coverFiles as $coverFile) {
+                        $safeBase = basename($coverFile);
+                        if ($safeBase === '' || str_starts_with($safeBase, '.')) {
+                            continue;
+                        }
+
+                        $entryName = 'covers/'.$safeBase;
+                        $localCoverPath = $this->resolveLocalDiskPath($publicDisk, $coverFile);
+
+                        if ($localCoverPath !== null) {
+                            $fileHash = hash_file('sha256', $localCoverPath);
+                            if ($fileHash === false) {
+                                continue;
+                            }
+
+                            $coverSources[] = [
+                                'entry' => $entryName,
+                                'path' => $localCoverPath,
+                                'bytes' => null,
+                            ];
+                            $filesChecksum[$entryName] = $fileHash;
+                        } else {
+                            $content = $publicDisk->get($coverFile);
+                            if ($content === null) {
+                                continue;
+                            }
+
+                            $coverSources[] = [
+                                'entry' => $entryName,
+                                'path' => null,
+                                'bytes' => $content,
+                            ];
+                            $filesChecksum[$entryName] = hash('sha256', $content);
+                        }
+                    }
                 }
 
-                $entryName = 'covers/'.$safeBase;
-                $coverPayloads[$entryName] = $content;
-                $filesChecksum[$entryName] = hash('sha256', $content);
-            }
-        }
+                $manifestPayload = [
+                    'app_name' => (string) config('app.name', 'Ruang Temu Buku'),
+                    'backup_version' => '1.0',
+                    'filename' => $filename,
+                    'created_at' => now()->toIso8601String(),
+                    'created_by' => $actor?->email ?? 'system-scheduler',
+                    'backup_type' => $normalizedType,
+                    'standards_compliance' => [
+                        'ISO/IEC 27001:2022 A.8.13',
+                        'NIST SP 800-53 Rev. 5 CP-9, CP-9(1), CP-9(8)',
+                        'NIST CSF 2.0 PR.DS-11',
+                        'CIS Controls v8 Control 11',
+                    ],
+                    'policy' => [
+                        'rpo_hours' => (int) config('library.backup.rpo_hours', 24),
+                        'rto_hours' => (int) config('library.backup.rto_hours', 4),
+                        'retention_days' => (int) config('library.backup.retention_days', 30),
+                        'max_backups' => (int) config('library.backup.max_backups', 10),
+                    ],
+                    'encrypted' => $isEncrypted,
+                    'encryption_algorithm' => $isEncrypted ? 'AES-256' : 'none',
+                    'database_driver' => $dump['driver'],
+                    'table_counts' => $dump['table_counts'],
+                    'total_records' => $dump['total_records'],
+                    'cover_files_count' => count($coverSources),
+                    'files_checksum' => $filesChecksum,
+                ];
 
-        $password = $this->archivePassword();
-        $isEncrypted = $password !== '';
+                $manifestPayload['manifest_signature'] = $this->signManifest($manifestPayload);
 
-        $manifestPayload = [
-            'app_name' => (string) config('app.name', 'Ruang Temu Buku'),
-            'backup_version' => '1.0',
-            'filename' => $filename,
-            'created_at' => now()->toIso8601String(),
-            'created_by' => $actor?->email ?? 'system-scheduler',
-            'backup_type' => $type,
-            'standards_compliance' => [
-                'ISO/IEC 27001:2022 A.8.13',
-                'NIST SP 800-53 Rev. 5 CP-9, CP-9(1), CP-9(8)',
-                'NIST CSF 2.0 PR.DS-11',
-                'CIS Controls v8 Control 11',
-            ],
-            'policy' => [
-                'rpo_hours' => (int) config('library.backup.rpo_hours', 24),
-                'rto_hours' => (int) config('library.backup.rto_hours', 4),
-                'retention_days' => (int) config('library.backup.retention_days', 30),
-                'max_backups' => (int) config('library.backup.max_backups', 10),
-            ],
-            'encrypted' => $isEncrypted,
-            'encryption_algorithm' => $isEncrypted ? 'AES-256' : 'none',
-            'database_driver' => $dump['driver'],
-            'table_counts' => $dump['table_counts'],
-            'total_records' => $dump['total_records'],
-            'cover_files_count' => count($coverPayloads),
-            'files_checksum' => $filesChecksum,
-        ];
+                $zip = new ZipArchive;
+                $openResult = $zip->open($tempZipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+                if ($openResult !== true) {
+                    throw new RuntimeException('Gagal menginisialisasi arsip ZIP untuk backup.');
+                }
 
-        $manifestPayload['manifest_signature'] = $this->signManifest($manifestPayload);
-
-        $tempZipPath = $this->createTempFilePath('rtb_backup_');
-
-        try {
-            $zip = new ZipArchive;
-            $openResult = $zip->open($tempZipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
-            if ($openResult !== true) {
-                throw new RuntimeException('Gagal menginisialisasi arsip ZIP untuk backup.');
-            }
-
-            if ($isEncrypted) {
-                $zip->setPassword($password);
-            }
-
-            $manifestJson = (string) json_encode($manifestPayload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-            $zip->addFromString('manifest.json', $manifestJson);
-            if ($isEncrypted) {
-                $zip->setEncryptionName('manifest.json', ZipArchive::EM_AES_256);
-            }
-
-            $zip->addFromString('database.sql', $sqlContent);
-            if ($isEncrypted) {
-                $zip->setEncryptionName('database.sql', ZipArchive::EM_AES_256);
-            }
-
-            foreach ($coverPayloads as $entryName => $coverBytes) {
-                $zip->addFromString($entryName, $coverBytes);
                 if ($isEncrypted) {
-                    $zip->setEncryptionName($entryName, ZipArchive::EM_AES_256);
+                    $zip->setPassword($password);
+                }
+
+                $manifestJson = (string) json_encode($manifestPayload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+                $zip->addFromString('manifest.json', $manifestJson);
+                if ($isEncrypted) {
+                    $zip->setEncryptionName('manifest.json', ZipArchive::EM_AES_256);
+                }
+
+                $zip->addFile($tempSqlPath, 'database.sql');
+                if ($isEncrypted) {
+                    $zip->setEncryptionName('database.sql', ZipArchive::EM_AES_256);
+                }
+
+                foreach ($coverSources as $source) {
+                    if ($source['path'] !== null) {
+                        $zip->addFile($source['path'], $source['entry']);
+                    } elseif ($source['bytes'] !== null) {
+                        $zip->addFromString($source['entry'], $source['bytes']);
+                    }
+
+                    if ($isEncrypted) {
+                        $zip->setEncryptionName($source['entry'], ZipArchive::EM_AES_256);
+                    }
+                }
+
+                $zip->close();
+
+                $sizeBytes = (int) (filesize($tempZipPath) ?: 0);
+                if ($sizeBytes <= 0) {
+                    throw new RuntimeException('Gagal membentuk berkas arsip cadangan sementara.');
+                }
+
+                $storagePath = $this->backupDirectory().'/'.$filename;
+                $backupDisk = Storage::disk($this->backupDisk());
+                $readStream = fopen($tempZipPath, 'rb');
+                if ($readStream === false) {
+                    throw new RuntimeException('Gagal membuka stream arsip backup sementara.');
+                }
+
+                try {
+                    $backupDisk->put($storagePath, $readStream);
+                } finally {
+                    fclose($readStream);
+                }
+
+                return [
+                    'filename' => $filename,
+                    'path' => $storagePath,
+                    'size_bytes' => $sizeBytes,
+                    'backup_type' => $normalizedType,
+                    'encrypted' => $isEncrypted,
+                    'total_records' => $dump['total_records'],
+                    'cover_files_count' => count($coverSources),
+                    'manifest' => $manifestPayload,
+                ];
+            } finally {
+                if (is_file($tempSqlPath)) {
+                    @unlink($tempSqlPath);
+                }
+                if (is_file($tempZipPath)) {
+                    @unlink($tempZipPath);
                 }
             }
-
-            $zip->close();
-
-            $zipBytes = file_get_contents($tempZipPath);
-            if ($zipBytes === false) {
-                throw new RuntimeException('Gagal membaca arsip backup sementara.');
-            }
-
-            $storagePath = $this->backupDirectory().'/'.$filename;
-            Storage::disk($this->backupDisk())->put($storagePath, $zipBytes);
-
-            return [
-                'filename' => $filename,
-                'path' => $storagePath,
-                'size_bytes' => strlen($zipBytes),
-                'backup_type' => $type,
-                'encrypted' => $isEncrypted,
-                'total_records' => $dump['total_records'],
-                'cover_files_count' => count($coverPayloads),
-                'manifest' => $manifestPayload,
-            ];
-        } finally {
-            if (is_file($tempZipPath)) {
-                @unlink($tempZipPath);
-            }
-        }
+        });
     }
 
     /**
@@ -207,15 +260,33 @@ class BackupService
             ];
         }
 
-        $tempZipPath = $this->createTempFilePath('rtb_verify_');
+        $tempZipPath = null;
         $errors = [];
         $checkedFiles = 0;
         $isEncrypted = false;
         $manifest = null;
 
         try {
-            $rawZip = $disk->get($storagePath);
-            if ($rawZip === null || $rawZip === '') {
+            $localZipPath = $this->resolveLocalDiskPath($disk, $storagePath);
+            $zipTargetPath = $localZipPath;
+
+            if ($zipTargetPath === null) {
+                $rawZip = $disk->get($storagePath);
+                if ($rawZip === null || $rawZip === '') {
+                    return [
+                        'valid' => false,
+                        'filename' => $filename,
+                        'checked_files' => 0,
+                        'encrypted' => false,
+                        'errors' => ['File backup kosong atau tidak dapat dibaca.'],
+                        'manifest' => null,
+                    ];
+                }
+
+                $tempZipPath = $this->createTempFilePath('rtb_verify_');
+                file_put_contents($tempZipPath, $rawZip);
+                $zipTargetPath = $tempZipPath;
+            } elseif ((filesize($zipTargetPath) ?: 0) <= 0) {
                 return [
                     'valid' => false,
                     'filename' => $filename,
@@ -226,10 +297,8 @@ class BackupService
                 ];
             }
 
-            file_put_contents($tempZipPath, $rawZip);
-
             $zip = new ZipArchive;
-            if ($zip->open($tempZipPath) !== true) {
+            if ($zip->open($zipTargetPath, ZipArchive::RDONLY) !== true) {
                 return [
                     'valid' => false,
                     'filename' => $filename,
@@ -351,7 +420,7 @@ class BackupService
 
             $zip->close();
         } finally {
-            if (is_file($tempZipPath)) {
+            if ($tempZipPath !== null && is_file($tempZipPath)) {
                 @unlink($tempZipPath);
             }
         }
@@ -401,8 +470,9 @@ class BackupService
             }
 
             $sizeBytes = (int) $disk->size($filePath);
-            $lastModified = Carbon::createFromTimestamp($disk->lastModified($filePath));
-            $manifest = $this->readManifestFromStorage($filePath);
+            $lastModifiedTimestamp = $disk->lastModified($filePath);
+            $lastModified = Carbon::createFromTimestamp($lastModifiedTimestamp);
+            $manifest = $this->readManifestFromStorage($filePath, $sizeBytes, $lastModifiedTimestamp);
 
             $typeFromFilename = str_ends_with($filename, '-full.zip') ? 'full' : 'db';
             $createdAt = isset($manifest['created_at'])
@@ -436,25 +506,27 @@ class BackupService
      */
     public function pruneOldBackups(): array
     {
-        $backups = $this->listBackups();
-        $maxBackups = max(1, (int) config('library.backup.max_backups', 10));
-        $retentionDays = max(1, (int) config('library.backup.retention_days', 30));
-        $cutoffDate = now()->subDays($retentionDays);
+        return $this->runWithBackupLock(function (): array {
+            $backups = $this->listBackups();
+            $maxBackups = max(1, (int) config('library.backup.max_backups', 10));
+            $retentionDays = max(1, (int) config('library.backup.retention_days', 30));
+            $cutoffDate = now()->subDays($retentionDays);
 
-        $pruned = [];
+            $pruned = [];
 
-        foreach ($backups as $index => $backup) {
-            $exceedsCount = $index >= $maxBackups;
-            $exceedsAge = $backup['created_at']->lt($cutoffDate) && $index >= 1;
+            foreach ($backups as $index => $backup) {
+                $exceedsCount = $index >= $maxBackups;
+                $exceedsAge = $backup['created_at']->lt($cutoffDate) && $index >= 1;
 
-            if ($exceedsCount || $exceedsAge) {
-                if ($this->deleteBackup($backup['filename'])) {
-                    $pruned[] = $backup['filename'];
+                if ($exceedsCount || $exceedsAge) {
+                    if ($this->deleteBackup($backup['filename'])) {
+                        $pruned[] = $backup['filename'];
+                    }
                 }
             }
-        }
 
-        return $pruned;
+            return $pruned;
+        });
     }
 
     /**
@@ -462,18 +534,20 @@ class BackupService
      */
     public function deleteBackup(string $filename): bool
     {
-        if (! $this->isValidFilename($filename)) {
-            throw new InvalidArgumentException('Format nama file backup tidak valid.');
-        }
+        return $this->runWithBackupLock(function () use ($filename): bool {
+            if (! $this->isValidFilename($filename)) {
+                throw new InvalidArgumentException('Format nama file backup tidak valid.');
+            }
 
-        $disk = Storage::disk($this->backupDisk());
-        $path = $this->backupDirectory().'/'.$filename;
+            $disk = Storage::disk($this->backupDisk());
+            $path = $this->backupDirectory().'/'.$filename;
 
-        if (! $disk->exists($path)) {
-            return false;
-        }
+            if (! $disk->exists($path)) {
+                return false;
+            }
 
-        return $disk->delete($path);
+            return $disk->delete($path);
+        });
     }
 
     public function backupExists(string $filename): bool
@@ -501,17 +575,21 @@ class BackupService
     }
 
     /**
-     * Bangun SQL Dump konsisten untuk seluruh tabel utama dan struktur tabel ephemeral.
+     * Tulis SQL Dump konsisten ke berkas sementara secara streaming untuk menekan pemakaian RAM.
      *
      * @return array{
-     *     sql: string,
      *     table_counts: array<string, int>,
      *     total_records: int,
      *     driver: string
      * }
      */
-    private function generateDatabaseDump(): array
+    private function writeDatabaseDumpToFile(string $targetSqlPath): array
     {
+        $handle = fopen($targetSqlPath, 'wb');
+        if ($handle === false) {
+            throw new RuntimeException('Gagal membuka berkas SQL cadangan sementara untuk penulisan.');
+        }
+
         $connection = DB::connection();
         $driver = $connection->getDriverName();
         $pdo = $connection->getPdo();
@@ -521,102 +599,102 @@ class BackupService
         /** @var list<string> $structureOnlyTables */
         $structureOnlyTables = (array) config('library.backup.structure_only_tables', []);
 
-        $lines = [
-            self::SQL_HEADER_MARKER,
-            '-- Application: '.config('app.name', 'Ruang Temu Buku'),
-            '-- Generated At: '.now()->toIso8601String(),
-            '-- Database Driver: '.$driver,
-            '-- Standards: ISO/IEC 27001:2022 A.8.13, NIST SP 800-53 Rev. 5 CP-9',
-            '',
-        ];
-
         $isMysql = in_array($driver, ['mysql', 'mariadb'], true);
-        if ($isMysql) {
-            $lines[] = 'SET FOREIGN_KEY_CHECKS=0;';
-            $lines[] = 'SET SQL_MODE="NO_AUTO_VALUE_ON_ZERO";';
-            $lines[] = '';
-            $connection->unprepared('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-            $connection->unprepared('START TRANSACTION WITH CONSISTENT SNAPSHOT');
-        } else {
-            $lines[] = 'PRAGMA foreign_keys=OFF;';
-            $lines[] = '';
-        }
-
         $tableCounts = [];
         $totalRecords = 0;
 
         try {
-            foreach ($coreTables as $table) {
-                if (! Schema::hasTable($table)) {
-                    continue;
-                }
+            $headerLines = [
+                self::SQL_HEADER_MARKER,
+                '-- Application: '.config('app.name', 'Ruang Temu Buku'),
+                '-- Generated At: '.now()->toIso8601String(),
+                '-- Database Driver: '.$driver,
+                '-- Standards: ISO/IEC 27001:2022 A.8.13, NIST SP 800-53 Rev. 5 CP-9',
+                '',
+            ];
 
-                $lines[] = '-- --------------------------------------------------------';
-                $lines[] = "-- Struktur & Data Tabel: `{$table}`";
-                $lines[] = '-- --------------------------------------------------------';
-                $lines[] = "DROP TABLE IF EXISTS `{$table}`;";
-
-                $createSql = $this->getCreateTableSql($driver, $table);
-                if ($createSql !== '') {
-                    $lines[] = $createSql.';';
-                }
-
-                $rowCount = 0;
-                $rows = DB::table($table)->get();
-
-                foreach ($rows as $row) {
-                    $rowArray = (array) $row;
-                    $columns = array_map(fn (string $col): string => "`{$col}`", array_keys($rowArray));
-                    $values = array_map(fn (mixed $val): string => $this->quoteSqlValue($pdo, $val), array_values($rowArray));
-
-                    $lines[] = sprintf(
-                        'INSERT INTO `%s` (%s) VALUES (%s);',
-                        $table,
-                        implode(', ', $columns),
-                        implode(', ', $values)
-                    );
-                    $rowCount++;
-                }
-
-                $lines[] = '';
-                $tableCounts[$table] = $rowCount;
-                $totalRecords += $rowCount;
-            }
-
-            foreach ($structureOnlyTables as $table) {
-                if (! Schema::hasTable($table)) {
-                    continue;
-                }
-
-                $lines[] = '-- --------------------------------------------------------';
-                $lines[] = "-- Struktur Tabel Ephemeral (Tanpa Data Sensitif/Sesi): `{$table}`";
-                $lines[] = '-- --------------------------------------------------------';
-                $lines[] = "DROP TABLE IF EXISTS `{$table}`;";
-
-                $createSql = $this->getCreateTableSql($driver, $table);
-                if ($createSql !== '') {
-                    $lines[] = $createSql.';';
-                }
-
-                $lines[] = '';
-            }
-        } finally {
             if ($isMysql) {
-                $connection->unprepared('COMMIT');
+                $headerLines[] = 'SET FOREIGN_KEY_CHECKS=0;';
+                $headerLines[] = 'SET SQL_MODE="NO_AUTO_VALUE_ON_ZERO";';
+                $headerLines[] = '';
+                $connection->unprepared('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+                $connection->unprepared('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+            } else {
+                $headerLines[] = 'PRAGMA foreign_keys=OFF;';
+                $headerLines[] = '';
             }
-        }
 
-        if ($isMysql) {
-            $lines[] = 'SET FOREIGN_KEY_CHECKS=1;';
-        } else {
-            $lines[] = 'PRAGMA foreign_keys=ON;';
-        }
+            fwrite($handle, implode("\n", $headerLines)."\n");
 
-        $lines[] = self::SQL_FOOTER_MARKER;
-        $lines[] = '';
+            try {
+                foreach ($coreTables as $table) {
+                    if (! Schema::hasTable($table)) {
+                        continue;
+                    }
+
+                    fwrite($handle, "-- --------------------------------------------------------\n");
+                    fwrite($handle, "-- Struktur & Data Tabel: `{$table}`\n");
+                    fwrite($handle, "-- --------------------------------------------------------\n");
+                    fwrite($handle, "DROP TABLE IF EXISTS `{$table}`;\n");
+
+                    $createSql = $this->getCreateTableSql($driver, $table);
+                    if ($createSql !== '') {
+                        fwrite($handle, $createSql.";\n");
+                    }
+
+                    $rowCount = 0;
+                    foreach (DB::table($table)->cursor() as $row) {
+                        $rowArray = (array) $row;
+                        $columns = array_map(fn (string $col): string => "`{$col}`", array_keys($rowArray));
+                        $values = array_map(fn (mixed $val): string => $this->quoteSqlValue($pdo, $val), array_values($rowArray));
+
+                        fwrite(
+                            $handle,
+                            sprintf(
+                                "INSERT INTO `%s` (%s) VALUES (%s);\n",
+                                $table,
+                                implode(', ', $columns),
+                                implode(', ', $values)
+                            )
+                        );
+                        $rowCount++;
+                    }
+
+                    fwrite($handle, "\n");
+                    $tableCounts[$table] = $rowCount;
+                    $totalRecords += $rowCount;
+                }
+
+                foreach ($structureOnlyTables as $table) {
+                    if (! Schema::hasTable($table)) {
+                        continue;
+                    }
+
+                    fwrite($handle, "-- --------------------------------------------------------\n");
+                    fwrite($handle, "-- Struktur Tabel Ephemeral (Tanpa Data Sensitif/Sesi): `{$table}`\n");
+                    fwrite($handle, "-- --------------------------------------------------------\n");
+                    fwrite($handle, "DROP TABLE IF EXISTS `{$table}`;\n");
+
+                    $createSql = $this->getCreateTableSql($driver, $table);
+                    if ($createSql !== '') {
+                        fwrite($handle, $createSql.";\n");
+                    }
+
+                    fwrite($handle, "\n");
+                }
+            } finally {
+                if ($isMysql) {
+                    $connection->unprepared('COMMIT');
+                }
+            }
+
+            fwrite($handle, ($isMysql ? 'SET FOREIGN_KEY_CHECKS=1;' : 'PRAGMA foreign_keys=ON;')."\n");
+            fwrite($handle, self::SQL_FOOTER_MARKER."\n");
+        } finally {
+            fclose($handle);
+        }
 
         return [
-            'sql' => implode("\n", $lines),
             'table_counts' => $tableCounts,
             'total_records' => $totalRecords,
             'driver' => $driver,
@@ -684,21 +762,37 @@ class BackupService
     /**
      * @return array<string, mixed>|null
      */
-    private function readManifestFromStorage(string $storagePath): ?array
+    private function readManifestFromStorage(string $storagePath, int $sizeBytes, int $lastModifiedTimestamp): ?array
     {
+        $passwordHash = substr(hash('sha256', $this->archivePassword()), 0, 12);
+        $cacheKey = 'backup_meta:v1:'.sha1("{$storagePath}:{$sizeBytes}:{$lastModifiedTimestamp}:{$passwordHash}");
+
+        /** @var array<string, mixed>|null $cached */
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached)) {
+            return $cached;
+        }
+
         $disk = Storage::disk($this->backupDisk());
-        $tempZipPath = $this->createTempFilePath('rtb_meta_');
+        $tempZipPath = null;
 
         try {
-            $rawZip = $disk->get($storagePath);
-            if ($rawZip === null || $rawZip === '') {
-                return null;
+            $localZipPath = $this->resolveLocalDiskPath($disk, $storagePath);
+            $zipTargetPath = $localZipPath;
+
+            if ($zipTargetPath === null) {
+                $rawZip = $disk->get($storagePath);
+                if ($rawZip === null || $rawZip === '') {
+                    return null;
+                }
+
+                $tempZipPath = $this->createTempFilePath('rtb_meta_');
+                file_put_contents($tempZipPath, $rawZip);
+                $zipTargetPath = $tempZipPath;
             }
 
-            file_put_contents($tempZipPath, $rawZip);
-
             $zip = new ZipArchive;
-            if ($zip->open($tempZipPath) !== true) {
+            if ($zip->open($zipTargetPath, ZipArchive::RDONLY) !== true) {
                 return null;
             }
 
@@ -715,13 +809,66 @@ class BackupService
             }
 
             $decoded = json_decode($manifestRaw, true);
+            if (! is_array($decoded)) {
+                return null;
+            }
 
-            return is_array($decoded) ? $decoded : null;
+            $summary = [
+                'backup_type' => (string) ($decoded['backup_type'] ?? 'db'),
+                'encrypted' => (bool) ($decoded['encrypted'] ?? false),
+                'encryption_algorithm' => (string) ($decoded['encryption_algorithm'] ?? 'none'),
+                'total_records' => (int) ($decoded['total_records'] ?? 0),
+                'cover_files_count' => (int) ($decoded['cover_files_count'] ?? 0),
+                'created_at' => isset($decoded['created_at']) ? (string) $decoded['created_at'] : null,
+                'created_by' => (string) ($decoded['created_by'] ?? 'system'),
+            ];
+
+            Cache::put($cacheKey, $summary, now()->addHours(24));
+
+            return $summary;
         } finally {
-            if (is_file($tempZipPath)) {
+            if ($tempZipPath !== null && is_file($tempZipPath)) {
                 @unlink($tempZipPath);
             }
         }
+    }
+
+    /**
+     * @template T
+     *
+     * @param  callable(): T  $callback
+     * @return T
+     */
+    private function runWithBackupLock(callable $callback): mixed
+    {
+        if ($this->backupLockHeld) {
+            return $callback();
+        }
+
+        $lock = Cache::lock('library_backup_operation', 120);
+        if (! $lock->get()) {
+            throw new RuntimeException('Operasi cadangan lain sedang berlangsung. Silakan tunggu beberapa saat.');
+        }
+
+        $this->backupLockHeld = true;
+
+        try {
+            return $callback();
+        } finally {
+            $this->backupLockHeld = false;
+            $lock->release();
+        }
+    }
+
+    private function resolveLocalDiskPath(Filesystem $disk, string $storagePath): ?string
+    {
+        if (! method_exists($disk, 'path')) {
+            return null;
+        }
+
+        $candidate = $disk->path($storagePath);
+
+        return is_string($candidate) && $candidate !== '' && is_file($candidate) ? $candidate : null;
     }
 
     private function archivePassword(): string

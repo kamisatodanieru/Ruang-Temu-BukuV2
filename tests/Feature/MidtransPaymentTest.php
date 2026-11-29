@@ -569,4 +569,45 @@ class MidtransPaymentTest extends TestCase
         $res->assertSessionHasErrors('loan');
         $this->assertSame(0, $member->activeLoans()->count());
     }
+
+    public function test_member_with_non_tld_email_can_still_initiate_midtrans_payment(): void
+    {
+        $member = User::factory()->anggota()->create([
+            'email' => 'test@local',
+        ]);
+        $book = Book::factory()->create(['title' => 'Spice & Wolf']);
+        $loan = Loan::factory()->returned()->create([
+            'member_id' => $member->id,
+            'book_id' => $book->id,
+        ]);
+
+        $fine = Fine::query()->create([
+            'loan_id' => $loan->id,
+            'member_id' => $member->id,
+            'overdue_days' => 9,
+            'fine_per_day' => 1000,
+            'total_amount' => 9000,
+            'status' => FineStatus::Unpaid,
+        ]);
+
+        $this->partialMock(MidtransService::class, function (MockInterface $mock) use ($member) {
+            $mock->shouldReceive('createSnapToken')
+                ->once()
+                ->withArgs(function (array $params) use ($member): bool {
+                    return isset($params['customer_details'])
+                        && ($params['customer_details']['first_name'] ?? null) === $member->name
+                        && ! array_key_exists('email', $params['customer_details']);
+                })
+                ->andReturn('dummy-snap-token-no-email');
+        });
+
+        $payResponse = $this->actingAs($member)
+            ->postJson(route('member.fines.pay', $fine));
+
+        $payResponse->assertOk()
+            ->assertJson([
+                'snap_token' => 'dummy-snap-token-no-email',
+                'gross_amount' => 9000,
+            ]);
+    }
 }

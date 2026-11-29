@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class PasswordResetLinkController extends Controller
@@ -30,7 +31,9 @@ class PasswordResetLinkController extends Controller
             'email.email' => 'Format alamat email tidak valid.',
         ]);
 
-        Password::sendResetLink($request->only('email'));
+        $email = Str::lower(trim((string) $request->input('email')));
+
+        Password::sendResetLink(['email' => $email]);
 
         return back()->with('status', self::GENERIC_RESET_LINK_MESSAGE);
     }

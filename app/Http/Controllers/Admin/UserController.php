@@ -14,6 +14,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class UserController extends Controller
@@ -22,13 +24,14 @@ class UserController extends Controller
     {
         Gate::authorize('viewAny', User::class);
 
-        $search = trim((string) $request->query('search', ''));
-        $roleFilter = (string) $request->query('role', '');
-        $statusFilter = (string) $request->query('status', '');
+        $search = $this->queryScalar($request, 'search', 150);
+        $roleFilter = $this->queryScalar($request, 'role', 30);
+        $statusFilter = $this->queryScalar($request, 'status', 30);
 
         $users = User::query()
             ->select(['id', 'role_id', 'name', 'email', 'status', 'created_at'])
             ->with('role:id,name')
+            ->withCount(['borrowedLoans', 'unpaidFines'])
             ->when($search !== '', function ($query) use ($search) {
                 $escaped = addcslashes($search, '%_\\');
                 $query->where(function ($subQuery) use ($escaped) {
@@ -44,7 +47,11 @@ class UserController extends Controller
             })
             ->latest('id')
             ->paginate(15)
-            ->withQueryString();
+            ->appends(array_filter([
+                'search' => $search,
+                'role' => $roleFilter,
+                'status' => $statusFilter,
+            ], static fn (string $v): bool => $v !== ''));
 
         return view('admin.users.index', [
             'users' => $users,
@@ -94,27 +101,69 @@ class UserController extends Controller
     {
         Gate::authorize('toggleStatus', $user);
 
-        $newStatus = $user->isActive() ? UserStatus::Inactive : UserStatus::Active;
+        $user->loadMissing('role');
 
-        DB::transaction(function () use ($user, $newStatus, $request): void {
-            $user->status = $newStatus;
-            $user->save();
+        if ($user->isAdmin() && ! $this->hasRecentPasswordConfirmation($request)) {
+            return $this->redirectForPasswordConfirmation(
+                $request,
+                route('admin.users.index'),
+                'Konfirmasi kata sandi diperlukan untuk mengubah status akun sesama Admin.',
+            );
+        }
+
+        $result = DB::transaction(function () use ($user, $request): array {
+            $lockedUser = User::query()->with('role')->whereKey($user->id)->lockForUpdate()->firstOrFail();
+            $newStatus = $lockedUser->isActive() ? UserStatus::Inactive : UserStatus::Active;
+
+            if ($lockedUser->isAdmin() && $newStatus === UserStatus::Inactive) {
+                $activeAdminCount = User::query()
+                    ->whereHas('role', fn ($q) => $q->where('name', RoleName::Admin->value))
+                    ->where('status', UserStatus::Active->value)
+                    ->lockForUpdate()
+                    ->count();
+
+                if ($activeAdminCount <= 1) {
+                    throw ValidationException::withMessages([
+                        'user' => 'Tidak dapat menonaktifkan satu-satunya akun Admin yang masih aktif.',
+                    ]);
+                }
+            }
+
+            $lockedUser->status = $newStatus;
 
             if ($newStatus === UserStatus::Inactive) {
-                DB::table('sessions')->where('user_id', $user->id)->delete();
+                $lockedUser->setRememberToken(Str::random(60));
             }
+
+            $lockedUser->save();
+
+            if ($newStatus === UserStatus::Inactive) {
+                DB::table('sessions')->where('user_id', $lockedUser->id)->delete();
+            }
+
+            $borrowedCount = $lockedUser->borrowedLoans()->count();
 
             ActivityLogger::record(
                 action: 'user.status_changed',
-                description: "Status akun {$user->email} diubah menjadi {$newStatus->value}.",
-                subject: $user,
+                description: "Status akun {$lockedUser->email} diubah menjadi {$newStatus->value}.",
+                subject: $lockedUser,
                 actor: $request->user(),
                 request: $request,
             );
+
+            return [
+                'name' => $lockedUser->name,
+                'status' => $newStatus,
+                'borrowed_count' => $borrowedCount,
+            ];
         });
 
-        $label = $newStatus->label();
+        $label = $result['status']->label();
+        $message = "Status akun {$result['name']} berhasil diubah menjadi {$label}.";
+        if ($result['status'] === UserStatus::Inactive && $result['borrowed_count'] > 0) {
+            $message .= " Catatan: pengguna ini masih memegang {$result['borrowed_count']} buku aktif yang dapat tetap dikonfirmasi pengembaliannya oleh petugas.";
+        }
 
-        return redirect()->route('admin.users.index')->with('success', "Status akun {$user->name} berhasil diubah menjadi {$label}.");
+        return redirect()->route('admin.users.index')->with('success', $message);
     }
 }

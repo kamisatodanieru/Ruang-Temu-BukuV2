@@ -10,6 +10,7 @@ use App\Services\CsvSanitizer;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -17,14 +18,14 @@ class ReportController extends Controller
 {
     public function index(Request $request): View
     {
-        abort_unless($request->user()?->isAdmin(), 403);
+        Gate::authorize('view-reports');
 
         $filters = $this->validatedFilters($request);
 
         $loans = $this->buildFilteredQuery($filters)
             ->latest('id')
             ->paginate(15)
-            ->withQueryString();
+            ->appends(array_filter($filters, static fn (string $v): bool => $v !== ''));
 
         return view('admin.reports.index', [
             'loans' => $loans,
@@ -35,9 +36,10 @@ class ReportController extends Controller
 
     public function exportCsv(Request $request): StreamedResponse
     {
-        abort_unless($request->user()?->isAdmin(), 403);
+        Gate::authorize('view-reports');
 
         $filters = $this->validatedFilters($request);
+        $maxExportRows = max(100, (int) config('library.reports.max_export_rows', 10000));
 
         ActivityLogger::record(
             action: 'report.exported_csv',
@@ -49,7 +51,7 @@ class ReportController extends Controller
 
         $filename = 'laporan-peminjaman-'.now()->format('Ymd-His').'.csv';
 
-        return response()->streamDownload(function () use ($filters): void {
+        return response()->streamDownload(function () use ($filters, $maxExportRows): void {
             $handle = fopen('php://output', 'w');
 
             if ($handle === false) {
@@ -63,6 +65,9 @@ class ReportController extends Controller
                 'Judul Buku',
                 'ISBN',
                 'Status',
+                'Total Denda',
+                'Sudah Dibayar',
+                'Status Denda',
                 'Tanggal Pengajuan',
                 'Tanggal Pinjam',
                 'Tanggal Jatuh Tempo',
@@ -72,14 +77,21 @@ class ReportController extends Controller
                 'Catatan / Alasan Penolakan',
             ]);
 
+            $exportedCount = 0;
+
             $this->buildFilteredQuery($filters)
                 ->latest('id')
-                ->chunk(200, function ($loans) use ($handle): void {
+                ->chunk(200, function ($loans) use ($handle, &$exportedCount, $maxExportRows): bool {
                     foreach ($loans as $loan) {
+                        if ($exportedCount >= $maxExportRows) {
+                            return false;
+                        }
+
                         $statusLabel = $loan->isOverdue()
                             ? 'Terlambat'
                             : $loan->status->label();
 
+                        $fine = $loan->fine;
                         $row = CsvSanitizer::sanitizeRow([
                             $loan->id,
                             $loan->member?->name ?? '-',
@@ -87,6 +99,9 @@ class ReportController extends Controller
                             $loan->book?->title ?? '-',
                             $loan->book?->isbn ?? '-',
                             $statusLabel,
+                            $fine !== null ? (string) $fine->total_amount : '0',
+                            $fine !== null ? (string) $fine->paid_amount : '0',
+                            $fine !== null ? $fine->status->label() : '-',
                             $loan->requested_at?->format('Y-m-d H:i:s') ?? '-',
                             $loan->borrowed_at?->format('Y-m-d H:i:s') ?? '-',
                             $loan->due_at?->format('Y-m-d H:i:s') ?? '-',
@@ -97,7 +112,10 @@ class ReportController extends Controller
                         ]);
 
                         fputcsv($handle, $row);
+                        $exportedCount++;
                     }
+
+                    return $exportedCount < $maxExportRows;
                 });
 
             fclose($handle);
@@ -124,10 +142,10 @@ class ReportController extends Controller
         ]);
 
         return [
-            'search' => trim((string) $request->query('search', '')),
-            'status' => (string) $request->query('status', ''),
-            'start_date' => (string) $request->query('start_date', ''),
-            'end_date' => (string) $request->query('end_date', ''),
+            'search' => $this->queryScalar($request, 'search', 150),
+            'status' => $this->queryScalar($request, 'status', 30),
+            'start_date' => $this->queryScalar($request, 'start_date', 20),
+            'end_date' => $this->queryScalar($request, 'end_date', 20),
         ];
     }
 
@@ -156,6 +174,7 @@ class ReportController extends Controller
                 'book:id,title,author,isbn',
                 'approver:id,name',
                 'returnConfirmer:id,name',
+                'fine:id,loan_id,total_amount,paid_amount,status',
             ])
             ->when($filters['search'] !== '', function (Builder $query) use ($filters) {
                 $escaped = addcslashes($filters['search'], '%_\\');

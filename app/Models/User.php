@@ -78,6 +78,16 @@ class User extends Authenticatable
             ]);
     }
 
+    public function borrowedLoans(): HasMany
+    {
+        return $this->hasMany(Loan::class, 'member_id')
+            ->whereIn('status', [
+                LoanStatus::Borrowed->value,
+                LoanStatus::ReturnPending->value,
+            ])
+            ->whereNull('returned_at');
+    }
+
     public function overdueLoans(): HasMany
     {
         return $this->hasMany(Loan::class, 'member_id')

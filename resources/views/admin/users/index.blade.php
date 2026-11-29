@@ -64,6 +64,19 @@
                         </div>
                     </div>
 
+                    <div>
+                        <label for="admin_current_password" class="block text-sm font-medium text-slate-700">Kata Sandi Anda Saat Ini</label>
+                        <div class="relative mt-1.5">
+                            <input id="admin_current_password" name="current_password" type="password" autocomplete="current-password"
+                                   class="block w-full rounded-xl border bg-slate-50/50 pl-3.5 pr-10 py-2.5 text-sm {{ $errors->has('current_password') ? 'border-rose-500' : 'border-slate-300' }}">
+                            <x-password-toggle target="admin_current_password" />
+                        </div>
+                        <p class="mt-1 text-xs text-slate-500">Wajib diisi apabila memilih peran Admin.</p>
+                        @error('current_password')
+                            <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
+                        @enderror
+                    </div>
+
                     <button type="submit" class="w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition">
                         Buat Akun
                     </button>
@@ -73,8 +86,14 @@
 
         <!-- Daftar Pengguna -->
         <div class="lg:col-span-2 space-y-4">
+            @error('user')
+                <div role="alert" class="rounded-2xl bg-rose-50 border border-rose-200 p-4 text-sm text-rose-800">
+                    {{ $message }}
+                </div>
+            @enderror
+
             <div class="rtb-card rounded-2xl p-5">
-                <form method="GET" action="{{ route('admin.users.index') }}" class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <form method="GET" action="{{ route('admin.users.index') }}" class="grid grid-cols-1 sm:grid-cols-5 gap-3">
                     <div class="sm:col-span-2">
                         <label for="search" class="sr-only">Cari nama atau email</label>
                         <input id="search" name="search" type="text" value="{{ $filters['search'] }}" placeholder="Cari nama atau email..."
@@ -87,6 +106,17 @@
                             @foreach ($roles as $roleOption)
                                 <option value="{{ $roleOption->value }}" @selected($filters['role'] === $roleOption->value)>
                                     {{ $roleOption->label() }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div>
+                        <label for="filter_status" class="sr-only">Pilih Status</label>
+                        <select id="filter_status" name="status" class="block w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm bg-white">
+                            <option value="">Semua Status</option>
+                            @foreach ($statuses as $statusOption)
+                                <option value="{{ $statusOption->value }}" @selected($filters['status'] === $statusOption->value)>
+                                    {{ $statusOption->label() }}
                                 </option>
                             @endforeach
                         </select>
@@ -119,6 +149,20 @@
                                     <td class="px-5 py-4">
                                         <div class="font-medium text-slate-900">{{ $item->name }}</div>
                                         <div class="text-xs text-slate-500">{{ $item->email }}</div>
+                                        @if (($item->borrowed_loans_count ?? 0) > 0 || ($item->unpaid_fines_count ?? 0) > 0)
+                                            <div class="mt-1 flex flex-wrap gap-1.5">
+                                                @if (($item->borrowed_loans_count ?? 0) > 0)
+                                                    <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                                                        {{ $item->borrowed_loans_count }} pinjaman aktif
+                                                    </span>
+                                                @endif
+                                                @if (($item->unpaid_fines_count ?? 0) > 0)
+                                                    <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-rose-50 text-rose-700 border border-rose-200">
+                                                        {{ $item->unpaid_fines_count }} denda belum lunas
+                                                    </span>
+                                                @endif
+                                            </div>
+                                        @endif
                                     </td>
                                     <td class="px-5 py-4">
                                         <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold uppercase tracking-wider bg-slate-100 text-slate-800">
@@ -138,8 +182,14 @@
                                     </td>
                                     <td class="px-5 py-4 text-right">
                                         @can('toggleStatus', $item)
+                                            @php
+                                                $confirmText = "Apakah Anda yakin ingin mengubah status akun {$item->name}?";
+                                                if ($item->isActive() && (($item->borrowed_loans_count ?? 0) > 0 || ($item->unpaid_fines_count ?? 0) > 0)) {
+                                                    $confirmText = "Perhatian: {$item->name} masih memiliki {$item->borrowed_loans_count} buku dipinjam dan {$item->unpaid_fines_count} denda belum lunas. Tetap nonaktifkan akun ini?";
+                                                }
+                                            @endphp
                                             <form method="POST" action="{{ route('admin.users.toggle-status', $item) }}" class="inline"
-                                                  onsubmit="return confirm('Apakah Anda yakin ingin mengubah status akun {{ addslashes($item->name) }}?');">
+                                                  data-confirm="{{ $confirmText }}">
                                                 @csrf
                                                 @method('PATCH')
                                                 <button type="submit"

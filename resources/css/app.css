@@ -1,5 +1,7 @@
 @import 'tailwindcss';
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 @source '../**/*.blade.php';
@@ -10,4 +12,47 @@
         'Segoe UI Symbol', 'Noto Color Emoji';
     --font-serif: 'Fraunces', Georgia, Cambria, serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --spacing-4_5: 1.125rem;
+    --spacing-13: 3.25rem;
+    --spacing-18: 4.5rem;
+
+    --shadow-2xs: 0 1px 1px 0 rgba(28, 25, 23, 0.04);
+    --shadow-xs: 0 1px 2px 0 rgba(28, 25, 23, 0.05);
+
+    /* Remap slate & indigo to Warm Literary Sanctuary palette for seamless consistency */
+    --color-slate-50: #FAF7F2;
+    --color-slate-100: #F3EFE6;
+    --color-slate-200: #E6E0D4;
+    --color-slate-300: #D5CBB8;
+    --color-slate-400: #A89F91;
+    --color-slate-500: #78716C;
+    --color-slate-600: #57534E;
+    --color-slate-700: #44403C;
+    --color-slate-800: #292524;
+    --color-slate-900: #1C1917;
+    --color-slate-950: #121311;
+
+    --color-indigo-50: #EBF3F0;
+    --color-indigo-100: #D4E6DF;
+    --color-indigo-200: #AED0C3;
+    --color-indigo-300: #7DB4A0;
+    --color-indigo-400: #52967E;
+    --color-indigo-500: #2E6B55;
+    --color-indigo-600: #1F4B3B;
+    --color-indigo-700: #183C2F;
+    --color-indigo-800: #143026;
+    --color-indigo-900: #10261E;
+    --color-indigo-950: #091712;
+
+    --color-terracotta-50: #FBF3F0;
+    --color-terracotta-100: #F6E3DC;
+    --color-terracotta-200: #ECC5B8;
+    --color-terracotta-300: #DF9F8B;
+    --color-terracotta-400: #D07B60;
+    --color-terracotta-500: #C26343;
+    --color-terracotta-600: #A84E31;
+    --color-terracotta-700: #8C3F27;
+    --color-terracotta-800: #733523;
+    --color-terracotta-900: #5F2E20;
 }

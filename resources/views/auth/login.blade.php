@@ -34,6 +34,8 @@
             @enderror
         </div>
 
+        <x-captcha-field context="login" />
+
         <div class="flex items-center">
             <input id="remember" name="remember" type="checkbox" class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
             <label for="remember" class="ml-2 block text-sm text-slate-600">Ingat saya</label>

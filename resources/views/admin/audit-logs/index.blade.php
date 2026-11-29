@@ -56,11 +56,11 @@
                                         <div class="font-medium text-slate-900">{{ $log->user->name }}</div>
                                         <div class="text-xs text-slate-500">{{ $log->user->email }}</div>
                                     @else
-                                        <span class="text-xs text-slate-500 italic">Sistem</span>
+                                        <span class="text-xs text-slate-500 italic">{{ $log->isLoginFailed() ? 'Tamu' : 'Sistem' }}</span>
                                     @endif
                                 </td>
                                 <td class="px-5 py-3.5 whitespace-nowrap">
-                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-mono font-medium bg-slate-100 text-slate-800">
+                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-mono font-medium {{ $log->isLoginFailed() ? 'bg-rose-100 text-rose-800 border border-rose-200' : 'bg-slate-100 text-slate-800' }}">
                                         {{ $log->action }}
                                     </span>
                                 </td>

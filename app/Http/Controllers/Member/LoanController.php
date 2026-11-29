@@ -19,7 +19,7 @@ class LoanController extends Controller
     public function index(Request $request): View
     {
         $member = $request->user();
-        $rawStatus = (string) $request->query('status', '');
+        $rawStatus = $this->queryScalar($request, 'status', 30);
         $allowedStatuses = array_merge(
             array_map(static fn (LoanStatus $case): string => $case->value, LoanStatus::cases()),
             ['overdue']
@@ -57,7 +57,7 @@ class LoanController extends Controller
             })
             ->latest('id')
             ->paginate(10)
-            ->withQueryString();
+            ->appends($statusFilter !== '' ? ['status' => $statusFilter] : []);
 
         $activeCount = $member->activeLoans()->count();
         $overdueCount = $member->overdueLoans()->count();

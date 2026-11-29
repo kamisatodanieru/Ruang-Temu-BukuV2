@@ -108,7 +108,71 @@
                                 &bull; Sisa Tagihan: <span class="font-bold text-rose-700">Rp {{ number_format($effectiveRemaining, 0, ',', '.') }}</span>
                             </div>
                         @endif
+                        @if ($loan->fine?->status === \App\Enums\FineStatus::Waived)
+                            <div class="text-xs font-sans font-normal text-emerald-800 pt-1">
+                                Dibebaskan oleh {{ $loan->fine->waiver?->name ?? 'Admin' }}
+                                @if ($loan->fine->waived_reason)
+                                    &mdash; Alasan: {{ $loan->fine->waived_reason }}
+                                @endif
+                            </div>
+                        @endif
                     </div>
+
+                    @if ($loan->status === \App\Enums\LoanStatus::Returned && $loan->fine && $loan->fine->isPayable())
+                        <div class="pt-4 mt-3 border-t border-rose-200/80 space-y-4">
+                            @error('fine')
+                                <p class="text-xs text-rose-700 font-medium">{{ $message }}</p>
+                            @enderror
+
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                @can('recordCashPayment', $loan->fine)
+                                    <form method="POST" action="{{ route('staff.loans.fines.pay-cash', $loan->fine) }}" class="rounded-xl bg-white/80 border border-rose-200 p-4 space-y-3"
+                                          data-confirm="Catat pelunasan denda tunai sebesar {{ $loan->fine->formattedRemainingAmount() }} di loket?">
+                                        @csrf
+                                        @method('PATCH')
+                                        <div>
+                                            <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-800">Pelunasan Tunai di Loket</h4>
+                                            <p class="mt-0.5 text-xs text-slate-500">Sisa tagihan: <span class="font-mono font-semibold">{{ $loan->fine->formattedRemainingAmount() }}</span></p>
+                                        </div>
+                                        <div>
+                                            <label for="cash_note" class="block text-xs font-medium text-slate-700">Catatan (Opsional)</label>
+                                            <input id="cash_note" name="note" type="text" maxlength="255" placeholder="Contoh: Dibayar tunai di meja layanan"
+                                                   class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs bg-white">
+                                        </div>
+                                        <button type="submit"
+                                                class="w-full py-2 px-3.5 rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm transition">
+                                            Catat Lunas Tunai
+                                        </button>
+                                    </form>
+                                @endcan
+
+                                @can('waive', $loan->fine)
+                                    <form method="POST" action="{{ route('staff.loans.fines.waive', $loan->fine) }}" class="rounded-xl bg-white/80 border border-rose-200 p-4 space-y-3" novalidate
+                                          data-confirm="Bebaskan seluruh sisa tagihan denda anggota ini?">
+                                        @csrf
+                                        @method('PATCH')
+                                        <div>
+                                            <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-800">Pembebasan Denda (Admin)</h4>
+                                            <p class="mt-0.5 text-xs text-slate-500">Hapus tagihan dengan alasan tercatat di audit log.</p>
+                                        </div>
+                                        <div>
+                                            <label for="waived_reason" class="block text-xs font-medium text-slate-700">Alasan Pembebasan *</label>
+                                            <input id="waived_reason" name="waived_reason" type="text" required minlength="5" maxlength="255"
+                                                   value="{{ old('waived_reason') }}" placeholder="Contoh: Keringanan kondisi darurat anggota"
+                                                   class="mt-1 block w-full rounded-xl border px-3 py-1.5 text-xs bg-white {{ $errors->has('waived_reason') ? 'border-rose-500' : 'border-slate-300' }}">
+                                            @error('waived_reason')
+                                                <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
+                                            @enderror
+                                        </div>
+                                        <button type="submit"
+                                                class="w-full py-2 px-3.5 rounded-xl text-xs font-semibold text-white bg-slate-800 hover:bg-slate-900 shadow-sm transition">
+                                            Bebaskan Denda
+                                        </button>
+                                    </form>
+                                @endcan
+                            </div>
+                        </div>
+                    @endif
                 </div>
             @endif
 
@@ -123,7 +187,7 @@
                             </p>
                         </div>
                         <form method="POST" action="{{ route('staff.loans.return', $loan) }}" class="shrink-0"
-                              onsubmit="return confirm('Konfirmasi bahwa buku telah diterima kembali?');">
+                              data-confirm="Konfirmasi bahwa buku telah diterima kembali?">
                             @csrf
                             @method('PATCH')
                             <button type="submit"
@@ -143,7 +207,7 @@
                             </p>
                         </div>
                         <form method="POST" action="{{ route('staff.loans.return', $loan) }}" class="shrink-0"
-                              onsubmit="return confirm('Konfirmasi pengembalian buku secara langsung?');">
+                              data-confirm="Konfirmasi pengembalian buku secara langsung?">
                             @csrf
                             @method('PATCH')
                             <button type="submit"
@@ -166,7 +230,7 @@
                             </p>
                         </div>
                         <form method="POST" action="{{ route('staff.loans.approve', $loan) }}" class="mt-4"
-                              onsubmit="return confirm('Setujui peminjaman buku ini?');">
+                              data-confirm="Setujui peminjaman buku ini?">
                             @csrf
                             @method('PATCH')
                             <button type="submit"
@@ -180,7 +244,7 @@
                     <div class="rounded-2xl bg-rose-50 border border-rose-200 p-5">
                         <h3 class="font-serif text-sm font-semibold text-rose-950 dark:text-rose-200">Tolak Permintaan</h3>
                         <form method="POST" action="{{ route('staff.loans.reject', $loan) }}" class="mt-3 space-y-3" novalidate
-                              onsubmit="return confirm('Tolak permintaan peminjaman ini?');">
+                              data-confirm="Tolak permintaan peminjaman ini?">
                             @csrf
                             @method('PATCH')
                             <div>

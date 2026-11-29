@@ -14,8 +14,8 @@ class ActivityLogController extends Controller
     {
         Gate::authorize('viewAny', ActivityLog::class);
 
-        $search = trim((string) $request->query('search', ''));
-        $actionFilter = (string) $request->query('action', '');
+        $search = $this->queryScalar($request, 'search', 150);
+        $actionFilter = $this->queryScalar($request, 'action', 80);
 
         $logs = ActivityLog::query()
             ->select([
@@ -45,7 +45,10 @@ class ActivityLogController extends Controller
             })
             ->latest('id')
             ->paginate(20)
-            ->withQueryString();
+            ->appends(array_filter([
+                'search' => $search,
+                'action' => $actionFilter,
+            ], static fn (string $v): bool => $v !== ''));
 
         $availableActions = ActivityLog::query()
             ->select('action')

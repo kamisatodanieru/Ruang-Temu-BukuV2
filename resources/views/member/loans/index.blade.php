@@ -139,7 +139,7 @@
                                 <td class="px-5 py-4 text-right whitespace-nowrap space-x-2">
                                     @if ($loan->status === \App\Enums\LoanStatus::Borrowed)
                                         <form method="POST" action="{{ route('member.loans.request-return', $loan) }}" class="inline"
-                                              onsubmit="return confirm('Apakah Anda ingin mengajukan pengembalian untuk buku {{ addslashes($loan->book?->title ?? '') }}?');">
+                                              data-confirm="Apakah Anda ingin mengajukan pengembalian untuk buku {{ $loan->book?->title ?? '' }}?">
                                             @csrf
                                             @method('PATCH')
                                             <button type="submit"
@@ -163,7 +163,7 @@
 
                                     @if ($loan->status === \App\Enums\LoanStatus::Pending)
                                         <form method="POST" action="{{ route('member.loans.cancel', $loan) }}" class="inline"
-                                              onsubmit="return confirm('Apakah Anda yakin ingin membatalkan permintaan peminjaman ini?');">
+                                              data-confirm="Apakah Anda yakin ingin membatalkan permintaan peminjaman ini?">
                                             @csrf
                                             @method('PATCH')
                                             <button type="submit"

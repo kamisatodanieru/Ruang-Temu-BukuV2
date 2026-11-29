@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Throwable;
 
 class BookController extends Controller
 {
@@ -24,8 +25,8 @@ class BookController extends Controller
     {
         Gate::authorize('manage', Book::class);
 
-        $search = trim((string) $request->query('search', ''));
-        $categoryId = (string) $request->query('category_id', '');
+        $search = $this->queryScalar($request, 'search', 150);
+        $categoryId = $this->queryScalar($request, 'category_id', 20);
 
         $books = Book::query()
             ->select([
@@ -56,7 +57,10 @@ class BookController extends Controller
             })
             ->latest('id')
             ->paginate(12)
-            ->withQueryString();
+            ->appends(array_filter([
+                'search' => $search,
+                'category_id' => $categoryId,
+            ], static fn (string $v): bool => $v !== ''));
 
         $categories = Category::query()->select(['id', 'name'])->orderBy('name')->get();
 
@@ -94,37 +98,45 @@ class BookController extends Controller
             $coverPath = $this->storeCoverSafely($request->file('cover'));
         }
 
-        DB::transaction(function () use ($validated, $coverPath, $request): void {
-            $totalStock = (int) $validated['total_stock'];
+        try {
+            DB::transaction(function () use ($validated, $coverPath, $request): void {
+                $totalStock = (int) $validated['total_stock'];
 
-            $book = new Book([
-                'category_id' => (int) $validated['category_id'],
-                'title' => $validated['title'],
-                'author' => $validated['author'],
-                'publisher' => $validated['publisher'] ?? null,
-                'isbn' => $validated['isbn'] ?? null,
-                'publication_year' => isset($validated['publication_year']) ? (int) $validated['publication_year'] : null,
-                'total_stock' => $totalStock,
-                'cover_path' => $coverPath,
-                'description' => $validated['description'] ?? null,
-            ]);
+                $book = new Book([
+                    'category_id' => (int) $validated['category_id'],
+                    'title' => $validated['title'],
+                    'author' => $validated['author'],
+                    'publisher' => $validated['publisher'] ?? null,
+                    'isbn' => $validated['isbn'] ?? null,
+                    'publication_year' => isset($validated['publication_year']) ? (int) $validated['publication_year'] : null,
+                    'total_stock' => $totalStock,
+                    'cover_path' => $coverPath,
+                    'description' => $validated['description'] ?? null,
+                ]);
 
-            // available_stock selalu dihitung dan ditetapkan secara otoritatif oleh server
-            $book->available_stock = $totalStock;
-            $book->save();
+                // available_stock selalu dihitung dan ditetapkan secara otoritatif oleh server
+                $book->available_stock = $totalStock;
+                $book->save();
 
-            if (isset($validated['tags'])) {
-                $this->syncTags($book, (array) $validated['tags']);
+                if (isset($validated['tags'])) {
+                    $this->syncTags($book, (array) $validated['tags']);
+                }
+
+                ActivityLogger::record(
+                    action: 'book.created',
+                    description: "Menambahkan buku baru: {$book->title} (Total stok: {$book->total_stock})",
+                    subject: $book,
+                    actor: $request->user(),
+                    request: $request,
+                );
+            });
+        } catch (Throwable $e) {
+            if ($coverPath !== null) {
+                Storage::disk('public')->delete($coverPath);
             }
 
-            ActivityLogger::record(
-                action: 'book.created',
-                description: "Menambahkan buku baru: {$book->title} (Total stok: {$book->total_stock})",
-                subject: $book,
-                actor: $request->user(),
-                request: $request,
-            );
-        });
+            throw $e;
+        }
 
         return redirect()->route('admin.books.index')->with('success', 'Data buku baru berhasil ditambahkan.');
     }
@@ -206,7 +218,7 @@ class BookController extends Controller
                     request: $request,
                 );
             });
-        } catch (ValidationException $e) {
+        } catch (Throwable $e) {
             if ($newCoverPath !== null) {
                 Storage::disk('public')->delete($newCoverPath);
             }
@@ -279,8 +291,8 @@ class BookController extends Controller
     }
 
     /**
-     * Simpan file cover dengan nama acak berdasarkan MIME type terverifikasi server.
-     * Mencegah path traversal dan eksekusi script.
+     * Simpan file cover dengan nama acak berdasarkan MIME type terverifikasi server,
+     * serta lakukan re-encoding via GD untuk menghapus metadata EXIF dan payload tambahan.
      */
     private function storeCoverSafely(UploadedFile $file): string
     {
@@ -294,7 +306,87 @@ class BookController extends Controller
         };
 
         $randomFilename = Str::uuid()->toString().'.'.$extension;
+        $storagePath = 'covers/'.$randomFilename;
+
+        $reencoded = $this->reencodeCoverImage($file, $extension);
+        if ($reencoded !== null) {
+            Storage::disk('public')->put($storagePath, $reencoded);
+
+            return $storagePath;
+        }
 
         return (string) $file->storeAs('covers', $randomFilename, 'public');
+    }
+
+    /**
+     * Re-encode gambar sampul melalui GD agar metadata EXIF, komentar, dan byte trailing terhapus.
+     */
+    private function reencodeCoverImage(UploadedFile $file, string $extension): ?string
+    {
+        if (! function_exists('imagecreatefromstring') || ! function_exists('imagecreatetruecolor')) {
+            return null;
+        }
+
+        $realPath = $file->getRealPath();
+        if (! is_string($realPath) || $realPath === '' || ! is_file($realPath)) {
+            return null;
+        }
+
+        $rawBytes = @file_get_contents($realPath);
+        if (! is_string($rawBytes) || $rawBytes === '') {
+            return null;
+        }
+
+        $source = @imagecreatefromstring($rawBytes);
+        if ($source === false) {
+            return null;
+        }
+
+        $width = imagesx($source);
+        $height = imagesy($source);
+        if ($width <= 0 || $height <= 0) {
+            unset($source);
+
+            return null;
+        }
+
+        $canvas = imagecreatetruecolor($width, $height);
+        if ($canvas === false) {
+            unset($source);
+
+            return null;
+        }
+
+        try {
+            if (in_array($extension, ['png', 'webp'], true)) {
+                imagealphablending($canvas, false);
+                imagesavealpha($canvas, true);
+                $transparent = imagecolorallocatealpha($canvas, 0, 0, 0, 127);
+                if ($transparent !== false) {
+                    imagefilledrectangle($canvas, 0, 0, $width, $height, $transparent);
+                }
+            } else {
+                $white = imagecolorallocate($canvas, 255, 255, 255);
+                if ($white !== false) {
+                    imagefilledrectangle($canvas, 0, 0, $width, $height, $white);
+                }
+            }
+
+            if (! imagecopy($canvas, $source, 0, 0, 0, 0, $width, $height)) {
+                return null;
+            }
+
+            ob_start();
+            $encoded = match ($extension) {
+                'png' => imagepng($canvas, null, 6),
+                'webp' => function_exists('imagewebp') ? imagewebp($canvas, null, 85) : false,
+                default => imagejpeg($canvas, null, 88),
+            };
+            $output = ob_get_clean();
+
+            return ($encoded && is_string($output) && $output !== '') ? $output : null;
+        } finally {
+            unset($source, $canvas);
+        }
     }
 }

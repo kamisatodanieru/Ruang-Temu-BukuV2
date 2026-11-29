@@ -9,6 +9,8 @@ class ActivityLog extends Model
 {
     public const UPDATED_AT = null;
 
+    public const ACTION_LOGIN_FAILED = 'auth.login_failed';
+
     protected $fillable = [
         'user_id',
         'action',
@@ -30,5 +32,10 @@ class ActivityLog extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function isLoginFailed(): bool
+    {
+        return $this->action === self::ACTION_LOGIN_FAILED;
     }
 }

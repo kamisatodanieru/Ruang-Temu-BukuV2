@@ -129,7 +129,7 @@
                             </p>
                         </div>
                         <form method="POST" action="{{ route('member.loans.request-return', $loan) }}"
-                              onsubmit="return confirm('Apakah Anda yakin ingin mengajukan pengembalian buku ini?');">
+                              data-confirm="Apakah Anda yakin ingin mengajukan pengembalian buku ini?">
                             @csrf
                             @method('PATCH')
                             <button type="submit"
@@ -156,7 +156,7 @@
             @if ($loan->status === \App\Enums\LoanStatus::Pending)
                 <div class="pt-4 border-t border-slate-200 flex items-center justify-end">
                     <form method="POST" action="{{ route('member.loans.cancel', $loan) }}"
-                          onsubmit="return confirm('Batalkan permintaan peminjaman ini?');">
+                          data-confirm="Batalkan permintaan peminjaman ini?">
                         @csrf
                         @method('PATCH')
                         <button type="submit"
@@ -170,62 +170,6 @@
     </div>
 
     @if ($loan->fine && $loan->fine->isPayable())
-        <script src="{{ $midtransSnapJsUrl }}" data-client-key="{{ $midtransClientKey }}"></script>
-        <script>
-            document.addEventListener('DOMContentLoaded', function () {
-                const payButton = document.getElementById('pay-fine-button');
-                if (!payButton) return;
-
-                payButton.addEventListener('click', async function () {
-                    const originalText = payButton.textContent;
-                    payButton.disabled = true;
-                    payButton.textContent = 'Memproses...';
-
-                    try {
-                        const response = await fetch(payButton.dataset.payUrl, {
-                            method: 'POST',
-                            headers: {
-                                'X-CSRF-TOKEN': '{{ csrf_token() }}',
-                                'Accept': 'application/json',
-                                'Content-Type': 'application/json',
-                            },
-                        });
-
-                        const data = await response.json();
-
-                        if (!response.ok || !data.snap_token) {
-                            alert(data.message || 'Gagal membuat transaksi pembayaran.');
-                            payButton.disabled = false;
-                            payButton.textContent = originalText;
-                            return;
-                        }
-
-                        if (window.snap) {
-                            window.snap.pay(data.snap_token, {
-                                onSuccess: function () {
-                                    window.location.reload();
-                                },
-                                onPending: function () {
-                                    window.location.reload();
-                                },
-                                onError: function () {
-                                    alert('Pembayaran gagal diproses.');
-                                    payButton.disabled = false;
-                                    payButton.textContent = originalText;
-                                },
-                                onClose: function () {
-                                    payButton.disabled = false;
-                                    payButton.textContent = originalText;
-                                }
-                            });
-                        }
-                    } catch (err) {
-                        alert('Terjadi kesalahan koneksi saat menghubungi server pembayaran.');
-                        payButton.disabled = false;
-                        payButton.textContent = originalText;
-                    }
-                });
-            });
-        </script>
+        <script nonce="{{ \Illuminate\Support\Facades\Vite::cspNonce() }}" src="{{ $midtransSnapJsUrl }}" data-client-key="{{ $midtransClientKey }}"></script>
     @endif
 </x-app-layout>

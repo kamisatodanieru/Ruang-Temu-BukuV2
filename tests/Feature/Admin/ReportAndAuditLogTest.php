@@ -3,6 +3,7 @@
 namespace Tests\Feature\Admin;
 
 use App\Enums\LoanStatus;
+use App\Models\ActivityLog;
 use App\Models\Book;
 use App\Models\Loan;
 use App\Models\User;
@@ -127,5 +128,38 @@ class ReportAndAuditLogTest extends TestCase
         $response->assertOk();
         $response->assertSee('Menambahkan buku Algoritma Pemrograman');
         $response->assertDontSee('Mengubah status akun anggota');
+    }
+
+    public function test_admin_can_view_and_filter_failed_login_audit_logs(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $petugas = User::factory()->petugas()->create();
+        $anggota = User::factory()->anggota()->create();
+
+        $this->from(route('login'))->post(route('login'), [
+            'email' => 'intruder@example.com',
+            'password' => 'InvalidPass123!',
+        ]);
+
+        ActivityLogger::record(
+            action: 'book.created',
+            description: 'Menambahkan buku Lainnya',
+            subject: null,
+            actor: $admin,
+        );
+
+        $resFilter = $this->actingAs($admin)->get(route('admin.audit-logs.index', [
+            'action' => ActivityLog::ACTION_LOGIN_FAILED,
+            'search' => 'intruder@example.com',
+        ]));
+
+        $resFilter->assertOk();
+        $resFilter->assertSee(ActivityLog::ACTION_LOGIN_FAILED);
+        $resFilter->assertSee('intruder@example.com');
+        $resFilter->assertSee('Tamu');
+        $resFilter->assertDontSee('Menambahkan buku Lainnya');
+
+        $this->actingAs($petugas)->get(route('admin.audit-logs.index'))->assertForbidden();
+        $this->actingAs($anggota)->get(route('admin.audit-logs.index'))->assertForbidden();
     }
 }

@@ -15,10 +15,17 @@ class CatalogController extends Controller
     {
         Gate::authorize('viewAny', Book::class);
 
-        $search = trim((string) $request->query('search', ''));
-        $categoryId = (string) $request->query('category', '');
-        $tagSlug = trim((string) $request->query('tag', ''));
-        $availability = (string) $request->query('availability', '');
+        $search = $this->queryScalar($request, 'search', 150);
+        $categoryId = $this->queryScalar($request, 'category', 20);
+        $tagSlug = $this->queryScalar($request, 'tag', 100);
+        $availability = $this->queryScalar($request, 'availability', 20);
+
+        $filters = [
+            'search' => $search,
+            'category' => $categoryId,
+            'tag' => $tagSlug,
+            'availability' => $availability,
+        ];
 
         $books = Book::query()
             ->select([
@@ -56,7 +63,7 @@ class CatalogController extends Controller
             })
             ->latest('id')
             ->paginate(12)
-            ->withQueryString();
+            ->appends(array_filter($filters, static fn (string $value): bool => $value !== ''));
 
         $categories = Category::query()->select(['id', 'name'])->orderBy('name')->get();
         $tags = Tag::query()->select(['id', 'name', 'slug'])->has('books')->orderBy('name')->get();
@@ -65,12 +72,7 @@ class CatalogController extends Controller
             'books' => $books,
             'categories' => $categories,
             'tags' => $tags,
-            'filters' => [
-                'search' => $search,
-                'category' => $categoryId,
-                'tag' => $tagSlug,
-                'availability' => $availability,
-            ],
+            'filters' => $filters,
         ]);
     }
 

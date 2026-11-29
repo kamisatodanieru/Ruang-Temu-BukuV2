@@ -128,33 +128,58 @@ class SecurityRegressionTest extends TestCase
         $catalogRes = $this->get(route('catalog.index'));
         $catalogRes->assertOk();
         $catalogRes->assertSee('id="theme-toggle-btn"', false);
-        $catalogRes->assertSee('toggleTheme()', false);
+        $catalogRes->assertSee('data-action="toggle-theme"', false);
 
         $loginRes = $this->get(route('login'));
         $loginRes->assertOk();
         $loginRes->assertSee('id="theme-toggle-btn"', false);
-        $loginRes->assertSee('toggleTheme()', false);
+        $loginRes->assertSee('data-action="toggle-theme"', false);
     }
 
     public function test_password_visibility_toggle_is_rendered_on_auth_and_profile_forms(): void
     {
         $loginRes = $this->get(route('login'));
         $loginRes->assertOk();
-        $loginRes->assertSee("togglePasswordVisibility('password', this)", false);
+        $loginRes->assertSee('data-password-toggle="password"', false);
         $loginRes->assertSee('eye-icon', false);
         $loginRes->assertSee('eye-slash-icon', false);
 
         $registerRes = $this->get(route('register'));
         $registerRes->assertOk();
-        $registerRes->assertSee("togglePasswordVisibility('password', this)", false);
-        $registerRes->assertSee("togglePasswordVisibility('password_confirmation', this)", false);
+        $registerRes->assertSee('data-password-toggle="password"', false);
+        $registerRes->assertSee('data-password-toggle="password_confirmation"', false);
 
         $user = User::factory()->anggota()->create();
         $profileRes = $this->actingAs($user)->get(route('profile.edit'));
         $profileRes->assertOk();
-        $profileRes->assertSee("togglePasswordVisibility('current_password', this)", false);
-        $profileRes->assertSee("togglePasswordVisibility('password', this)", false);
-        $profileRes->assertSee("togglePasswordVisibility('password_confirmation', this)", false);
+        $profileRes->assertSee('data-password-toggle="current_password"', false);
+        $profileRes->assertSee('data-password-toggle="password"', false);
+        $profileRes->assertSee('data-password-toggle="password_confirmation"', false);
+    }
+
+    public function test_csp_enforces_per_request_script_nonce_without_unsafe_inline_or_inline_handlers(): void
+    {
+        $res1 = $this->get(route('catalog.index'));
+        $res2 = $this->get(route('login'));
+        $res3 = $this->get(route('register'));
+
+        foreach ([$res1, $res2, $res3] as $response) {
+            $response->assertOk();
+            $csp = (string) $response->headers->get('Content-Security-Policy');
+            $this->assertMatchesRegularExpression('/script-src[^;]*\'nonce-([A-Za-z0-9+\/=_-]+)\'/', $csp);
+            $this->assertDoesNotMatchRegularExpression('/script-src[^;]*\'unsafe-inline\'/', $csp);
+            $response->assertDontSee('onclick=', false);
+        }
+
+        preg_match('/script-src[^;]*\'nonce-([A-Za-z0-9+\/=_-]+)\'/', (string) $res1->headers->get('Content-Security-Policy'), $m1);
+        preg_match('/script-src[^;]*\'nonce-([A-Za-z0-9+\/=_-]+)\'/', (string) $res2->headers->get('Content-Security-Policy'), $m2);
+
+        $this->assertNotEmpty($m1[1] ?? '');
+        $this->assertNotEmpty($m2[1] ?? '');
+        $this->assertNotSame($m1[1], $m2[1]);
+
+        $res1->assertSee('nonce="'.$m1[1].'"', false);
+        $res2->assertSee('nonce="'.$m2[1].'"', false);
     }
 
     public function test_login_is_rate_limited_per_ip_against_password_spraying(): void
@@ -190,5 +215,31 @@ class SecurityRegressionTest extends TestCase
         $response = $this->get(route('catalog.index', ['search' => '%']));
         $response->assertOk();
         $response->assertDontSee('Buku Normal Tanpa Persen');
+    }
+
+    public function test_https_urls_and_secure_cookies_are_enforced_when_https_is_enabled(): void
+    {
+        if (! str_starts_with((string) config('app.url'), 'https://')) {
+            $this->markTestSkipped('APP_URL is not configured with HTTPS.');
+        }
+
+        $this->assertStringStartsWith('https://', route('catalog.index'));
+
+        $response = $this->get(route('login'));
+        $response->assertOk();
+
+        $cookies = $response->headers->getCookies();
+        $this->assertNotEmpty($cookies);
+
+        foreach ($cookies as $cookie) {
+            $this->assertTrue(
+                $cookie->isHttpOnly(),
+                "Cookie [{$cookie->getName()}] harus memiliki flag HttpOnly."
+            );
+            $this->assertTrue(
+                $cookie->isSecure(),
+                "Cookie [{$cookie->getName()}] harus memiliki flag Secure."
+            );
+        }
     }
 }

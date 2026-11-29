@@ -5,13 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{{ $title ?? 'Beranda' }} — {{ config('app.name', 'Ruang Temu Buku') }}</title>
+    <link rel="icon" type="image/svg+xml" href="{{ asset('favicon.svg') }}">
+    <link rel="alternate icon" type="image/x-icon" href="{{ asset('favicon.ico') }}">
 
     {{-- Google Fonts: Fraunces (Editorial Serif), Plus Jakarta Sans (Humanist UI), JetBrains Mono (Data/ISBN) --}}
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 
-    <script>
+    <script nonce="{{ \Illuminate\Support\Facades\Vite::cspNonce() }}">
         (function () {
             try {
                 const savedTheme = localStorage.getItem('rtb_theme');
@@ -24,74 +26,7 @@
             } catch (e) {}
         })();
     </script>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['"Plus Jakarta Sans"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-                        serif: ['"Fraunces"', 'Georgia', 'Cambria', 'serif'],
-                        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
-                    },
-                    spacing: {
-                        '4.5': '1.125rem',
-                        '13': '3.25rem',
-                        '18': '4.5rem',
-                    },
-                    boxShadow: {
-                        '2xs': '0 1px 1px 0 rgba(28, 25, 23, 0.04)',
-                        'xs': '0 1px 2px 0 rgba(28, 25, 23, 0.05)',
-                    },
-                    backdropBlur: {
-                        'xs': '2px',
-                    },
-                    colors: {
-                        /* Remap slate & indigo to Warm Literary Sanctuary palette for seamless consistency */
-                        slate: {
-                            50: '#FAF7F2',
-                            100: '#F3EFE6',
-                            200: '#E6E0D4',
-                            300: '#D5CBB8',
-                            400: '#A89F91',
-                            500: '#78716C',
-                            600: '#57534E',
-                            700: '#44403C',
-                            800: '#292524',
-                            900: '#1C1917',
-                            950: '#121311',
-                        },
-                        indigo: {
-                            50: '#EBF3F0',
-                            100: '#D4E6DF',
-                            200: '#AED0C3',
-                            300: '#7DB4A0',
-                            400: '#52967E',
-                            500: '#2E6B55',
-                            600: '#1F4B3B',
-                            700: '#183C2F',
-                            800: '#143026',
-                            900: '#10261E',
-                            950: '#091712',
-                        },
-                        terracotta: {
-                            50: '#FBF3F0',
-                            100: '#F6E3DC',
-                            200: '#ECC5B8',
-                            300: '#DF9F8B',
-                            400: '#D07B60',
-                            500: '#C26343',
-                            600: '#A84E31',
-                            700: '#8C3F27',
-                            800: '#733523',
-                            900: '#5F2E20',
-                        }
-                    }
-                }
-            }
-        };
-    </script>
+    @vite(['resources/css/app.css', 'resources/js/app.js'])
     <style>
         :root {
             --bg-canvas: #FAF7F2;
@@ -376,7 +311,7 @@
         {{-- Mobile Sidebar Backdrop (Smooth Opacity + Blur Transition) --}}
         <div id="sidebar-backdrop"
              class="fixed inset-0 bg-stone-950/60 backdrop-blur-sm z-30 opacity-0 pointer-events-none transition-opacity duration-300 ease-out lg:hidden"
-             onclick="toggleSidebar()"></div>
+             data-action="toggle-sidebar"></div>
 
         {{-- Sidebar Navigation (Warm Botanical Pine Sanctuary) --}}
         <aside id="app-sidebar" aria-label="Navigasi Utama"
@@ -399,7 +334,7 @@
                         </span>
                     </div>
                 </a>
-                <button type="button" class="lg:hidden text-stone-400 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition" onclick="toggleSidebar()" aria-label="Tutup menu navigasi">
+                <button type="button" class="lg:hidden text-stone-400 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition" data-action="toggle-sidebar" aria-label="Tutup menu navigasi">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M6 18L18 6M6 6l12 12" />
                     </svg>
@@ -656,7 +591,7 @@
             {{-- Sticky Glass Topbar --}}
             <header class="print:hidden sticky top-0 z-20 h-16 rtb-topbar flex items-center justify-between px-4 sm:px-6 lg:px-8 transition-colors duration-300">
                 <div class="flex items-center gap-3.5">
-                    <button type="button" class="lg:hidden p-2 rounded-xl text-slate-700 hover:bg-slate-200/60 transition" onclick="toggleSidebar()" aria-label="Buka menu navigasi">
+                    <button type="button" class="lg:hidden p-2 rounded-xl text-slate-700 hover:bg-slate-200/60 transition" data-action="toggle-sidebar" aria-label="Buka menu navigasi">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h12" />
                         </svg>
@@ -670,7 +605,7 @@
 
                 <div class="flex items-center gap-3">
                     {{-- Tombol Toggle Mode Gelap / Terang dengan Animasi Putar --}}
-                    <button type="button" onclick="toggleTheme()" id="theme-toggle-btn"
+                    <button type="button" data-action="toggle-theme" id="theme-toggle-btn"
                             aria-label="Ubah mode tampilan gelap atau terang"
                             title="Mode Gelap / Terang"
                             class="group p-2.5 rounded-xl bg-white dark:bg-slate-900 text-slate-600 hover:text-slate-900 border border-slate-200 shadow-sm transition-all duration-300">
@@ -712,7 +647,7 @@
                             </svg>
                             <span class="font-medium">{{ session('success') }}</span>
                         </div>
-                        <button type="button" onclick="dismissAlert(this)" class="text-emerald-600/70 hover:text-emerald-900 p-1 rounded-lg transition" aria-label="Tutup pesan">
+                        <button type="button" data-action="dismiss-alert" class="text-emerald-600/70 hover:text-emerald-900 p-1 rounded-lg transition" aria-label="Tutup pesan">
                             &times;
                         </button>
                     </div>
@@ -726,7 +661,7 @@
                             </svg>
                             <span class="font-medium">{{ session('status') }}</span>
                         </div>
-                        <button type="button" onclick="dismissAlert(this)" class="text-amber-600/70 hover:text-amber-900 p-1 rounded-lg transition" aria-label="Tutup pesan">
+                        <button type="button" data-action="dismiss-alert" class="text-amber-600/70 hover:text-amber-900 p-1 rounded-lg transition" aria-label="Tutup pesan">
                             &times;
                         </button>
                     </div>
@@ -740,7 +675,7 @@
                             </svg>
                             <span class="font-medium">{{ session('error') }}</span>
                         </div>
-                        <button type="button" onclick="dismissAlert(this)" class="text-rose-600/70 hover:text-rose-900 p-1 rounded-lg transition" aria-label="Tutup pesan">
+                        <button type="button" data-action="dismiss-alert" class="text-rose-600/70 hover:text-rose-900 p-1 rounded-lg transition" aria-label="Tutup pesan">
                             &times;
                         </button>
                     </div>
@@ -754,7 +689,7 @@
                             </svg>
                             <span class="font-medium">{{ $errors->first('loan') }}</span>
                         </div>
-                        <button type="button" onclick="dismissAlert(this)" class="text-rose-600/70 hover:text-rose-900 p-1 rounded-lg transition" aria-label="Tutup pesan">
+                        <button type="button" data-action="dismiss-alert" class="text-rose-600/70 hover:text-rose-900 p-1 rounded-lg transition" aria-label="Tutup pesan">
                             &times;
                         </button>
                     </div>
@@ -769,7 +704,7 @@
 
     {{-- Custom Smooth Confirmation Modal (Menggantikan window.confirm bawaan browser) --}}
     <div id="rtb-confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="rtb-confirm-title">
-        <div id="rtb-confirm-backdrop" class="fixed inset-0 bg-stone-950/55 backdrop-blur-sm opacity-0 transition-opacity duration-300 ease-out" onclick="closeConfirmModal()"></div>
+        <div id="rtb-confirm-backdrop" class="fixed inset-0 bg-stone-950/55 backdrop-blur-sm opacity-0 transition-opacity duration-300 ease-out" data-action="close-confirm-modal"></div>
         <div id="rtb-confirm-panel" class="rtb-card relative z-10 w-full max-w-md rounded-2xl p-6 shadow-2xl transform scale-95 opacity-0 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]">
             <div class="flex items-start gap-4">
                 <div class="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0">
@@ -783,7 +718,7 @@
                 </div>
             </div>
             <div class="mt-6 flex items-center justify-end gap-2.5">
-                <button type="button" onclick="closeConfirmModal()"
+                <button type="button" data-action="close-confirm-modal"
                         class="px-4 py-2 rounded-xl text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition">
                     Batal
                 </button>
@@ -795,130 +730,5 @@
         </div>
     </div>
 
-    <script>
-        function toggleSidebar() {
-            const sidebar = document.getElementById('app-sidebar');
-            const backdrop = document.getElementById('sidebar-backdrop');
-            const isHidden = sidebar.classList.toggle('-translate-x-full');
-
-            if (!isHidden) {
-                backdrop.classList.remove('opacity-0', 'pointer-events-none');
-                backdrop.classList.add('opacity-100', 'pointer-events-auto');
-            } else {
-                backdrop.classList.remove('opacity-100', 'pointer-events-auto');
-                backdrop.classList.add('opacity-0', 'pointer-events-none');
-            }
-        }
-
-        function toggleTheme() {
-            const root = document.documentElement;
-            const isDark = root.classList.toggle('dark');
-            try {
-                localStorage.setItem('rtb_theme', isDark ? 'dark' : 'light');
-            } catch (e) {}
-        }
-
-        function dismissAlert(btn) {
-            const alertBox = btn.closest('[role="alert"]');
-            if (!alertBox) return;
-            alertBox.style.transition = 'opacity 0.25s ease, transform 0.25s ease';
-            alertBox.style.opacity = '0';
-            alertBox.style.transform = 'translateY(-6px)';
-            setTimeout(() => alertBox.remove(), 250);
-        }
-
-        function togglePasswordVisibility(inputId, btn) {
-            const input = document.getElementById(inputId);
-            if (!input) return;
-            const isPassword = input.type === 'password';
-            input.type = isPassword ? 'text' : 'password';
-            const eyeIcon = btn.querySelector('.eye-icon');
-            const eyeSlashIcon = btn.querySelector('.eye-slash-icon');
-            if (eyeIcon && eyeSlashIcon) {
-                eyeIcon.classList.toggle('hidden', isPassword);
-                eyeSlashIcon.classList.toggle('hidden', !isPassword);
-            }
-            const label = isPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi';
-            btn.setAttribute('aria-label', label);
-            btn.setAttribute('title', label);
-        }
-
-        /* Progressive Enhancement: Smooth Confirmation Modal for forms with onsubmit="return confirm(...)" or data-confirm */
-        let pendingConfirmForm = null;
-
-        function openConfirmModal(message, form) {
-            pendingConfirmForm = form;
-            const modal = document.getElementById('rtb-confirm-modal');
-            const backdrop = document.getElementById('rtb-confirm-backdrop');
-            const panel = document.getElementById('rtb-confirm-panel');
-            const msgEl = document.getElementById('rtb-confirm-message');
-
-            msgEl.textContent = message;
-            modal.classList.remove('hidden');
-            modal.classList.add('flex');
-
-            requestAnimationFrame(() => {
-                backdrop.classList.remove('opacity-0');
-                backdrop.classList.add('opacity-100');
-                panel.classList.remove('scale-95', 'opacity-0');
-                panel.classList.add('scale-100', 'opacity-100');
-            });
-
-            document.getElementById('rtb-confirm-ok').focus();
-        }
-
-        function closeConfirmModal() {
-            const modal = document.getElementById('rtb-confirm-modal');
-            const backdrop = document.getElementById('rtb-confirm-backdrop');
-            const panel = document.getElementById('rtb-confirm-panel');
-
-            backdrop.classList.remove('opacity-100');
-            backdrop.classList.add('opacity-0');
-            panel.classList.remove('scale-100', 'opacity-100');
-            panel.classList.add('scale-95', 'opacity-0');
-
-            setTimeout(() => {
-                modal.classList.remove('flex');
-                modal.classList.add('hidden');
-                pendingConfirmForm = null;
-            }, 260);
-        }
-
-        document.addEventListener('DOMContentLoaded', () => {
-            const okBtn = document.getElementById('rtb-confirm-ok');
-            if (okBtn) {
-                okBtn.addEventListener('click', () => {
-                    if (pendingConfirmForm) {
-                        const formToSubmit = pendingConfirmForm;
-                        formToSubmit.dataset.confirmed = 'true';
-                        closeConfirmModal();
-                        formToSubmit.requestSubmit ? formToSubmit.requestSubmit() : formToSubmit.submit();
-                    }
-                });
-            }
-
-            document.querySelectorAll('form[onsubmit*="confirm("], form[data-confirm]').forEach((form) => {
-                const inlineAttr = form.getAttribute('onsubmit') || '';
-                const match = inlineAttr.match(/confirm\(['"]([\s\S]+?)['"]\)/);
-                if (match && match[1]) {
-                    form.dataset.confirm = match[1].replace(/\\'/g, "'");
-                    form.removeAttribute('onsubmit');
-                }
-
-                form.addEventListener('submit', (e) => {
-                    if (form.dataset.confirm && form.dataset.confirmed !== 'true') {
-                        e.preventDefault();
-                        openConfirmModal(form.dataset.confirm, form);
-                    }
-                });
-            });
-
-            document.addEventListener('keydown', (e) => {
-                if (e.key === 'Escape' && pendingConfirmForm) {
-                    closeConfirmModal();
-                }
-            });
-        });
-    </script>
 </body>
 </html>

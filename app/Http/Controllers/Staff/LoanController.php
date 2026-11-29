@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Staff;
 use App\Enums\LoanStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Loan\RejectLoanRequest;
+use App\Models\Fine;
 use App\Models\Loan;
 use App\Services\FinePaymentService;
 use App\Services\LoanService;
@@ -19,8 +20,8 @@ class LoanController extends Controller
     {
         Gate::authorize('viewAny', Loan::class);
 
-        $search = trim((string) $request->query('search', ''));
-        $rawStatus = (string) $request->query('status', '');
+        $search = $this->queryScalar($request, 'search', 150);
+        $rawStatus = $this->queryScalar($request, 'status', 30);
         $allowedStatuses = array_merge(
             array_map(static fn (LoanStatus $case): string => $case->value, LoanStatus::cases()),
             ['overdue', 'returns']
@@ -77,7 +78,10 @@ class LoanController extends Controller
             })
             ->latest('id')
             ->paginate(15)
-            ->withQueryString();
+            ->appends(array_filter([
+                'search' => $search,
+                'status' => $statusFilter,
+            ], static fn (string $v): bool => $v !== ''));
 
         $pendingCount = Loan::query()->where('status', LoanStatus::Pending->value)->count();
         $borrowedCount = Loan::query()->where('status', LoanStatus::Borrowed->value)->count();
@@ -114,6 +118,7 @@ class LoanController extends Controller
             'rejector:id,name',
             'returnConfirmer:id,name',
             'fine.latestPayment',
+            'fine.waiver:id,name',
         ]);
 
         return view('staff.loans.show', [
@@ -157,5 +162,49 @@ class LoanController extends Controller
         return redirect()
             ->back()
             ->with('success', 'Pengembalian buku berhasil dikonfirmasi dan stok tersedia telah diperbarui.');
+    }
+
+    public function payFineCash(Request $request, Fine $fine, FinePaymentService $finePaymentService): RedirectResponse
+    {
+        Gate::authorize('recordCashPayment', $fine);
+
+        $validated = $request->validate([
+            'note' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $finePaymentService->recordCashPayment(
+            fine: $fine,
+            actor: $request->user(),
+            note: $validated['note'] ?? null,
+            request: $request,
+        );
+
+        return redirect()
+            ->back()
+            ->with('success', 'Pelunasan denda tunai berhasil dicatat.');
+    }
+
+    public function waiveFine(Request $request, Fine $fine, FinePaymentService $finePaymentService): RedirectResponse
+    {
+        Gate::authorize('waive', $fine);
+
+        $validated = $request->validate([
+            'waived_reason' => ['required', 'string', 'min:5', 'max:255'],
+        ], [
+            'waived_reason.required' => 'Alasan pembebasan denda wajib diisi.',
+            'waived_reason.min' => 'Alasan pembebasan denda minimal 5 karakter.',
+            'waived_reason.max' => 'Alasan pembebasan denda maksimal 255 karakter.',
+        ]);
+
+        $finePaymentService->waiveFine(
+            fine: $fine,
+            actor: $request->user(),
+            reason: (string) $validated['waived_reason'],
+            request: $request,
+        );
+
+        return redirect()
+            ->back()
+            ->with('success', 'Tagihan denda berhasil dibebaskan.');
     }
 }

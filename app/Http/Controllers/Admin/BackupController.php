@@ -7,6 +7,8 @@ use App\Services\ActivityLogger;
 use App\Services\BackupService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -18,9 +20,9 @@ class BackupController extends Controller
         private readonly BackupService $backupService,
     ) {}
 
-    public function index(Request $request): View
+    public function index(): View
     {
-        abort_unless($request->user()?->isAdmin(), 403);
+        Gate::authorize('manage-backups');
 
         $backups = $this->backupService->listBackups();
 
@@ -41,7 +43,7 @@ class BackupController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        abort_unless($request->user()?->isAdmin(), 403);
+        Gate::authorize('manage-backups');
 
         $validated = $request->validate([
             'type' => ['required', 'string', 'in:full,db'],
@@ -77,16 +79,22 @@ class BackupController extends Controller
             return redirect()
                 ->route('admin.backups.index')
                 ->with('success', "Arsip cadangan {$result['filename']} berhasil dibuat.");
-        } catch (Throwable) {
+        } catch (Throwable $e) {
+            Log::error('Gagal membuat arsip cadangan.', [
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+                'user_id' => $request->user()?->id,
+            ]);
+
             return redirect()
                 ->route('admin.backups.index')
-                ->with('error', 'Gagal membuat arsip cadangan. Periksa ruang penyimpanan sistem.');
+                ->with('error', 'Gagal membuat arsip cadangan. Periksa konfigurasi enkripsi atau ruang penyimpanan sistem.');
         }
     }
 
     public function verify(Request $request, string $filename): RedirectResponse
     {
-        abort_unless($request->user()?->isAdmin(), 403);
+        Gate::authorize('manage-backups');
 
         if (! $this->backupService->isValidFilename($filename) || ! $this->backupService->backupExists($filename)) {
             abort(404);
@@ -124,7 +132,7 @@ class BackupController extends Controller
 
     public function download(Request $request, string $filename): StreamedResponse
     {
-        abort_unless($request->user()?->isAdmin(), 403);
+        Gate::authorize('manage-backups');
 
         if (! $this->backupService->isValidFilename($filename) || ! $this->backupService->backupExists($filename)) {
             abort(404);
@@ -149,10 +157,18 @@ class BackupController extends Controller
 
     public function destroy(Request $request, string $filename): RedirectResponse
     {
-        abort_unless($request->user()?->isAdmin(), 403);
+        Gate::authorize('manage-backups');
 
         if (! $this->backupService->isValidFilename($filename) || ! $this->backupService->backupExists($filename)) {
             abort(404);
+        }
+
+        if (! $this->hasRecentPasswordConfirmation($request)) {
+            return $this->redirectForPasswordConfirmation(
+                $request,
+                route('admin.backups.index'),
+                'Konfirmasi kata sandi diperlukan sebelum menghapus arsip cadangan.',
+            );
         }
 
         $this->backupService->deleteBackup($filename);
@@ -172,7 +188,7 @@ class BackupController extends Controller
 
     public function prune(Request $request): RedirectResponse
     {
-        abort_unless($request->user()?->isAdmin(), 403);
+        Gate::authorize('manage-backups');
 
         $pruned = $this->backupService->pruneOldBackups();
 

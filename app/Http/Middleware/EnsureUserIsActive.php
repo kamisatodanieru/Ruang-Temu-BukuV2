@@ -15,7 +15,7 @@ class EnsureUserIsActive
      */
     public function handle(Request $request, Closure $next): Response
     {
-        if (Auth::check()) {
+        if (Auth::check() && $request->attributes->get('_rtb_active_verified') !== true) {
             $user = $request->user()?->fresh();
 
             if ($user === null || ! $user->isActive()) {
@@ -27,6 +27,8 @@ class EnsureUserIsActive
                     ->route('login')
                     ->withErrors(['email' => 'Akun Anda tidak aktif. Silakan hubungi administrator perpustakaan.']);
             }
+
+            $request->attributes->set('_rtb_active_verified', true);
         }
 
         return $next($request);

@@ -3,6 +3,7 @@
 namespace Tests\Feature\Auth;
 
 use App\Enums\UserStatus;
+use App\Models\ActivityLog;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -225,5 +226,99 @@ class AuthenticationTest extends TestCase
 
         $this->assertGuest();
         $response->assertRedirect(route('login'));
+    }
+
+    public function test_failed_login_attempts_are_recorded_in_activity_logs_without_plaintext_password(): void
+    {
+        $activeUser = User::factory()->anggota()->create([
+            'email' => 'member.fail@example.com',
+            'password' => 'CorrectPass123!',
+        ]);
+        $inactiveUser = User::factory()->anggota()->inactive()->create([
+            'email' => 'inactive.fail@example.com',
+            'password' => 'CorrectPass123!',
+        ]);
+
+        $wrongPassword = 'SecretWrongPassword999!';
+
+        // 1. Password salah pada akun terdaftar
+        $this->from(route('login'))->post(route('login'), [
+            'email' => $activeUser->email,
+            'password' => $wrongPassword,
+        ]);
+
+        // 2. Email tidak terdaftar
+        $this->from(route('login'))->post(route('login'), [
+            'email' => 'unknown.user@example.com',
+            'password' => $wrongPassword,
+        ]);
+
+        // 3. Akun nonaktif mencoba masuk
+        $this->from(route('login'))->post(route('login'), [
+            'email' => $inactiveUser->email,
+            'password' => 'CorrectPass123!',
+        ]);
+
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => null,
+            'action' => ActivityLog::ACTION_LOGIN_FAILED,
+            'subject_type' => 'User',
+            'subject_id' => $activeUser->id,
+        ]);
+
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => null,
+            'action' => ActivityLog::ACTION_LOGIN_FAILED,
+            'subject_type' => null,
+            'subject_id' => null,
+        ]);
+
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => null,
+            'action' => ActivityLog::ACTION_LOGIN_FAILED,
+            'subject_type' => 'User',
+            'subject_id' => $inactiveUser->id,
+        ]);
+
+        $failedLogs = ActivityLog::query()
+            ->where('action', ActivityLog::ACTION_LOGIN_FAILED)
+            ->get();
+
+        $this->assertCount(3, $failedLogs);
+        $descriptions = $failedLogs->pluck('description')->implode(' ');
+        $this->assertStringContainsString('member.fail@example.com', $descriptions);
+        $this->assertStringContainsString('unknown.user@example.com', $descriptions);
+        $this->assertStringContainsString('inactive.fail@example.com', $descriptions);
+        $this->assertStringNotContainsString($wrongPassword, $descriptions);
+        $this->assertStringNotContainsString('CorrectPass123!', $descriptions);
+
+        foreach ($failedLogs as $log) {
+            $this->assertNotEmpty($log->ip_address);
+        }
+    }
+
+    public function test_lockout_on_third_failed_attempt_is_logged_and_repeated_blocked_attempts_are_throttled(): void
+    {
+        $user = User::factory()->anggota()->create([
+            'email' => 'locked.user@example.com',
+            'password' => 'CorrectPass123!',
+        ]);
+
+        for ($i = 1; $i <= 5; $i++) {
+            $this->from(route('login'))->post(route('login'), [
+                'email' => $user->email,
+                'password' => 'WrongPass123!',
+            ]);
+        }
+
+        $failedLogs = ActivityLog::query()
+            ->where('action', ActivityLog::ACTION_LOGIN_FAILED)
+            ->orderBy('id')
+            ->get();
+
+        // 3 kali percobaan gagal + maksimal 1 log lockout selama jendela 60 detik
+        $this->assertCount(4, $failedLogs);
+        $this->assertStringContainsString('akun dikunci sementara', (string) $failedLogs[2]->description);
+        $this->assertStringContainsString('sedang dikunci sementara', (string) $failedLogs[3]->description);
     }
 }

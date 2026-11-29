@@ -3,9 +3,11 @@
 namespace App\Http\Requests\Auth;
 
 use App\Models\User;
+use App\Services\CaptchaService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\Validator;
 
 class RegisterRequest extends FormRequest
 {
@@ -19,11 +21,17 @@ class RegisterRequest extends FormRequest
      */
     public function rules(): array
     {
-        return [
+        $rules = [
             'name' => ['required', 'string', 'max:150'],
             'email' => ['required', 'string', 'lowercase', 'email', 'max:150', Rule::unique(User::class, 'email')],
             'password' => ['required', 'string', 'confirmed', 'min:15', 'max:64', Password::min(15)->max(64)],
         ];
+
+        if ((bool) config('captcha.enabled', true)) {
+            $rules['captcha'] = ['required', 'string', 'max:20'];
+        }
+
+        return $rules;
     }
 
     /**
@@ -41,6 +49,33 @@ class RegisterRequest extends FormRequest
             'password.confirmed' => 'Konfirmasi kata sandi tidak cocok.',
             'password.min' => 'Kata sandi minimal 15 karakter.',
             'password.max' => 'Kata sandi maksimal 64 karakter.',
+            'captcha.required' => 'Kode keamanan (CAPTCHA) wajib diisi.',
+        ];
+    }
+
+    /**
+     * @return array<int, callable(Validator): void>
+     */
+    public function after(): array
+    {
+        return [
+            function (Validator $validator): void {
+                if (! (bool) config('captcha.enabled', true)) {
+                    return;
+                }
+
+                $captchaService = app(CaptchaService::class);
+
+                if ($validator->errors()->has('captcha')) {
+                    $captchaService->forget($this, CaptchaService::CONTEXT_REGISTER);
+
+                    return;
+                }
+
+                if (! $captchaService->verifyAndConsume($this, CaptchaService::CONTEXT_REGISTER, $this->input('captcha'))) {
+                    $validator->errors()->add('captcha', 'Kode keamanan (CAPTCHA) tidak sesuai atau sudah kedaluwarsa. Silakan coba lagi.');
+                }
+            },
         ];
     }
 }

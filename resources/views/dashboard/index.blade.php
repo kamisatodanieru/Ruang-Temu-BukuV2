@@ -142,9 +142,19 @@
                     <div class="divide-y divide-slate-200">
                         @forelse ($recentLogs as $log)
                             <div class="px-6 py-4 flex items-center justify-between text-sm hover:bg-slate-50/70 transition">
-                                <div>
-                                    <span class="font-medium text-slate-900">{{ $log->user?->name ?? 'Sistem' }}</span>
-                                    <span class="text-slate-600">— {{ $log->description ?? $log->action }}</span>
+                                <div class="min-w-0">
+                                    <div>
+                                        @if ($log->isLoginFailed())
+                                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-100 text-rose-800 border border-rose-200 mr-1.5">
+                                                Gagal Login
+                                            </span>
+                                        @endif
+                                        <span class="font-medium text-slate-900">{{ $log->user?->name ?? ($log->isLoginFailed() ? 'Tamu' : 'Sistem') }}</span>
+                                        <span class="text-slate-600">— {{ $log->description ?? $log->action }}</span>
+                                    </div>
+                                    @if ($log->isLoginFailed() && $log->ip_address)
+                                        <p class="text-xs font-mono text-slate-500 mt-0.5">IP: {{ $log->ip_address }}</p>
+                                    @endif
                                 </div>
                                 <span class="font-mono text-xs text-slate-500 whitespace-nowrap ml-4">
                                     {{ $log->created_at?->format('d M H:i') }}
@@ -212,7 +222,7 @@
                                 </div>
                                 <div class="flex items-center gap-2 shrink-0">
                                     <form method="POST" action="{{ route('staff.loans.approve', $loan) }}"
-                                          onsubmit="return confirm('Setujui peminjaman ini?');">
+                                          data-confirm="Setujui peminjaman ini?">
                                         @csrf
                                         @method('PATCH')
                                         <button type="submit" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm">
@@ -254,7 +264,7 @@
                                 </div>
                                 <div class="flex items-center gap-2 shrink-0">
                                     <form method="POST" action="{{ route('staff.loans.return', $loan) }}"
-                                          onsubmit="return confirm('Konfirmasi pengembalian buku ini?');">
+                                          data-confirm="Konfirmasi pengembalian buku ini?">
                                         @csrf
                                         @method('PATCH')
                                         <button type="submit" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm transition">

@@ -57,18 +57,20 @@ class PaymentController extends Controller
     {
         try {
             $payload = $request->all();
-            $orderId = $payload['order_id'] ?? null;
-            $statusCode = $payload['status_code'] ?? null;
-            $grossAmount = $payload['gross_amount'] ?? null;
-            $signatureKey = $payload['signature_key'] ?? null;
-            $transactionStatus = $payload['transaction_status'] ?? null;
-            $fraudStatus = $payload['fraud_status'] ?? null;
-            $paymentType = $payload['payment_type'] ?? null;
+            $rawOrderId = $payload['order_id'] ?? null;
+            $rawStatusCode = $payload['status_code'] ?? null;
+            $rawGrossAmount = $payload['gross_amount'] ?? null;
+            $rawSignatureKey = $payload['signature_key'] ?? null;
 
-            // Validasi kelengkapan data dasar
-            if (! $orderId || ! $statusCode || ! $grossAmount || ! $signatureKey) {
-                Log::warning('Midtrans Webhook: Payload tidak lengkap', [
-                    'order_id' => is_scalar($orderId) ? (string) $orderId : null,
+            $orderId = is_scalar($rawOrderId) ? trim((string) $rawOrderId) : '';
+            $statusCode = is_scalar($rawStatusCode) ? trim((string) $rawStatusCode) : '';
+            $grossAmount = is_scalar($rawGrossAmount) ? trim((string) $rawGrossAmount) : '';
+            $signatureKey = is_scalar($rawSignatureKey) ? trim((string) $rawSignatureKey) : '';
+
+            // Validasi kelengkapan dan tipe scalar data dasar
+            if ($orderId === '' || $statusCode === '' || $grossAmount === '' || $signatureKey === '') {
+                Log::warning('Midtrans Webhook: Payload tidak lengkap atau tidak valid', [
+                    'order_id' => $this->sanitizeLogScalar($rawOrderId),
                     'ip' => $request->ip(),
                 ]);
 
@@ -76,13 +78,21 @@ class PaymentController extends Controller
             }
 
             // Verifikasi signature key
-            if (! $this->midtransService->verifySignature((string) $orderId, (string) $statusCode, (string) $grossAmount, (string) $signatureKey)) {
-                Log::warning("Midtrans Webhook: Signature key tidak valid untuk Order ID {$orderId}");
+            if (! $this->midtransService->verifySignature($orderId, $statusCode, $grossAmount, $signatureKey)) {
+                Log::warning('Midtrans Webhook: Signature key tidak valid', [
+                    'order_id' => $this->sanitizeLogScalar($orderId),
+                    'ip' => $request->ip(),
+                ]);
 
                 return response()->json(['message' => 'Invalid signature key'], 403);
             }
 
-            Log::info("Midtrans Webhook received: Order ID {$orderId}, Status: {$transactionStatus}, Fraud: {$fraudStatus}, Type: {$paymentType}");
+            Log::info('Midtrans Webhook received', [
+                'order_id' => $this->sanitizeLogScalar($orderId),
+                'transaction_status' => $this->sanitizeLogScalar($payload['transaction_status'] ?? null, 50),
+                'fraud_status' => $this->sanitizeLogScalar($payload['fraud_status'] ?? null, 50),
+                'payment_type' => $this->sanitizeLogScalar($payload['payment_type'] ?? null, 50),
+            ]);
 
             // Perbarui status pembayaran & tagihan denda di database
             $this->finePaymentService->handleWebhookNotification($payload);
@@ -95,5 +105,17 @@ class PaymentController extends Controller
 
             return response()->json(['message' => 'Error handling notification'], 500);
         }
+    }
+
+    private function sanitizeLogScalar(mixed $value, int $maxLength = 120): ?string
+    {
+        if (! is_scalar($value)) {
+            return null;
+        }
+
+        $cleaned = preg_replace('/[\x00-\x1F\x7F]+/', ' ', (string) $value);
+        $trimmed = trim($cleaned ?? '');
+
+        return $trimmed !== '' ? mb_substr($trimmed, 0, $maxLength) : null;
     }
 }

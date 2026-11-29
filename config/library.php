@@ -34,6 +34,7 @@ return [
         'retention_days' => (int) env('BACKUP_RETENTION_DAYS', 30),
         'max_backups' => (int) env('BACKUP_MAX_FILES', 10),
         'archive_password' => env('BACKUP_ARCHIVE_PASSWORD'),
+        'require_encryption' => (bool) env('BACKUP_REQUIRE_ENCRYPTION', env('APP_ENV') === 'production'),
         'core_tables' => [
             'migrations',
             'roles',
@@ -56,5 +57,9 @@ return [
             'job_batches',
             'failed_jobs',
         ],
+    ],
+
+    'reports' => [
+        'max_export_rows' => (int) env('REPORT_MAX_EXPORT_ROWS', 10000),
     ],
 ];

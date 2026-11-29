@@ -266,4 +266,38 @@ class ReturnAndDashboardTest extends TestCase
         $resShow->assertSee('Estimasi Denda Keterlambatan Saat Ini');
         $resShow->assertSee('Rp 4.000');
     }
+
+    public function test_admin_dashboard_shows_failed_login_activity_while_petugas_and_anggota_do_not(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $petugas = User::factory()->petugas()->create();
+        $anggota = User::factory()->anggota()->create([
+            'email' => 'target.anggota@example.com',
+            'password' => 'CorrectPass123!',
+        ]);
+
+        $this->from(route('login'))
+            ->withServerVariables(['REMOTE_ADDR' => '203.0.113.45'])
+            ->post(route('login'), [
+                'email' => $anggota->email,
+                'password' => 'WrongPassword123!',
+            ]);
+
+        $resAdmin = $this->actingAs($admin)->get(route('dashboard'));
+        $resAdmin->assertOk();
+        $resAdmin->assertSee('Aktivitas Sistem Terbaru');
+        $resAdmin->assertSee('Gagal Login');
+        $resAdmin->assertSee('target.anggota@example.com');
+        $resAdmin->assertSee('IP: 203.0.113.45');
+
+        $resPetugas = $this->actingAs($petugas)->get(route('dashboard'));
+        $resPetugas->assertOk();
+        $resPetugas->assertDontSee('target.anggota@example.com');
+        $resPetugas->assertDontSee('Gagal Login');
+
+        $resAnggota = $this->actingAs($anggota)->get(route('dashboard'));
+        $resAnggota->assertOk();
+        $resAnggota->assertDontSee('Gagal Login');
+        $resAnggota->assertDontSee('203.0.113.45');
+    }
 }

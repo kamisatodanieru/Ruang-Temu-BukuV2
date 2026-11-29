@@ -56,17 +56,25 @@
                 </div>
             </form>
 
+            @php
+                $baseCatalogQuery = array_filter([
+                    'search' => $filters['search'],
+                    'category' => $filters['category'],
+                    'availability' => $filters['availability'],
+                ], static fn (string $value): bool => $value !== '');
+            @endphp
+
             @if ($tags->isNotEmpty())
                 <div class="mt-4 pt-4 border-t border-slate-200/80 flex flex-wrap items-center gap-1.5 text-xs">
                     <span class="font-medium text-slate-500 mr-1.5">Tag Populer:</span>
                     @if (!empty($filters['tag']))
-                        <a href="{{ route('catalog.index', array_filter(array_merge(request()->query(), ['tag' => null]))) }}"
+                        <a href="{{ route('catalog.index', $baseCatalogQuery) }}"
                            class="inline-flex items-center px-3 py-1 rounded-full font-medium bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition">
                             Hapus filter tag &times;
                         </a>
                     @endif
                     @foreach ($tags as $tagItem)
-                        <a href="{{ route('catalog.index', array_merge(request()->query(), ['tag' => $tagItem->slug])) }}"
+                        <a href="{{ route('catalog.index', array_merge($baseCatalogQuery, ['tag' => $tagItem->slug])) }}"
                            class="inline-flex items-center px-3 py-1 rounded-full font-medium transition {{ $filters['tag'] === $tagItem->slug ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 border border-slate-200/60' }}">
                             #{{ $tagItem->name }}
                         </a>
@@ -149,7 +157,7 @@
                                 @if ($book->tags->isNotEmpty())
                                     <div class="mt-2.5 flex flex-wrap gap-1">
                                         @foreach ($book->tags as $tag)
-                                            <a href="{{ route('catalog.index', array_merge(request()->query(), ['tag' => $tag->slug])) }}"
+                                            <a href="{{ route('catalog.index', array_merge($baseCatalogQuery, ['tag' => $tag->slug])) }}"
                                                class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-normal bg-slate-100 text-slate-600 hover:bg-indigo-50 hover:text-indigo-700 transition">
                                                 #{{ $tag->name }}
                                             </a>

@@ -25,6 +25,7 @@ class StoreUserRequest extends FormRequest
             'email' => ['required', 'string', 'lowercase', 'email', 'max:150', Rule::unique(User::class, 'email')],
             'role' => ['required', 'string', Rule::in([RoleName::Admin->value, RoleName::Petugas->value, RoleName::Anggota->value])],
             'password' => ['required', 'string', 'confirmed', 'min:15', 'max:64', Password::min(15)->max(64)],
+            'current_password' => ['required_if:role,'.RoleName::Admin->value, 'nullable', 'string', 'current_password:web'],
         ];
     }
 
@@ -43,6 +44,8 @@ class StoreUserRequest extends FormRequest
             'password.confirmed' => 'Konfirmasi kata sandi tidak cocok.',
             'password.min' => 'Kata sandi minimal 15 karakter.',
             'password.max' => 'Kata sandi maksimal 64 karakter.',
+            'current_password.required_if' => 'Kata sandi Anda saat ini wajib diisi untuk membuat akun Admin baru.',
+            'current_password.current_password' => 'Kata sandi Admin saat ini tidak sesuai.',
         ];
     }
 }

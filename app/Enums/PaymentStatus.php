@@ -9,6 +9,7 @@ enum PaymentStatus: string
     case Expired = 'expired';
     case Cancelled = 'cancelled';
     case Failed = 'failed';
+    case Refunded = 'refunded';
 
     public function label(): string
     {
@@ -18,6 +19,7 @@ enum PaymentStatus: string
             self::Expired => 'Kedaluwarsa',
             self::Cancelled => 'Dibatalkan',
             self::Failed => 'Gagal',
+            self::Refunded => 'Dikembalikan (Refund)',
         };
     }
 }

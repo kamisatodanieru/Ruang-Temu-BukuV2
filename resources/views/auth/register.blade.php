@@ -47,6 +47,8 @@
             </div>
         </div>
 
+        <x-captcha-field context="register" />
+
         <div class="pt-1">
             <button type="submit" class="w-full flex justify-center py-2.5 px-4 rounded-xl shadow-sm text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition">
                 Daftar sebagai Anggota

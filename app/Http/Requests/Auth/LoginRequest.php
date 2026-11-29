@@ -2,7 +2,10 @@
 
 namespace App\Http\Requests\Auth;
 
+use App\Models\ActivityLog;
 use App\Models\User;
+use App\Services\ActivityLogger;
+use App\Services\CaptchaService;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
@@ -11,6 +14,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Validation\Validator;
 
 class LoginRequest extends FormRequest
 {
@@ -22,9 +26,16 @@ class LoginRequest extends FormRequest
     public const MAX_IP_ATTEMPTS = 20;
 
     /**
-     * Hash bcrypt dummy untuk menyamakan waktu komputasi ketika email tidak terdaftar (mencegah timing enumeration).
+     * Batas percobaan gagal global per email lintas IP untuk menahan serangan terdistribusi.
      */
-    private const DUMMY_PASSWORD_HASH = '$2y$04$usesomesillystringfore7hnbRJHxXVLeakoG8K30oukPsA.ztMG';
+    public const MAX_GLOBAL_EMAIL_ATTEMPTS = 15;
+
+    /**
+     * Cache hash dummy per bcrypt cost factor agar waktu komputasi setara akun nyata.
+     *
+     * @var array<int, string>
+     */
+    private static array $dummyHashes = [];
 
     /**
      * Masa berlaku jendela perhitungan percobaan gagal (1 jam).
@@ -37,6 +48,13 @@ class LoginRequest extends FormRequest
     private const IP_DECAY_SECONDS = 600;
 
     private const IP_LOCKOUT_SECONDS = 900;
+
+    /**
+     * Masa berlaku jendela percobaan gagal per email lintas IP (15 menit) dan durasi blokir (5 menit).
+     */
+    private const GLOBAL_EMAIL_DECAY_SECONDS = 900;
+
+    private const GLOBAL_EMAIL_LOCKOUT_SECONDS = 300;
 
     /**
      * Masa berlaku penyimpanan riwayat tier hukuman (24 jam).
@@ -69,10 +87,16 @@ class LoginRequest extends FormRequest
      */
     public function rules(): array
     {
-        return [
+        $rules = [
             'email' => ['required', 'string', 'email', 'max:150'],
             'password' => ['required', 'string'],
         ];
+
+        if ((bool) config('captcha.enabled', true)) {
+            $rules['captcha'] = ['required', 'string', 'max:20'];
+        }
+
+        return $rules;
     }
 
     /**
@@ -84,6 +108,33 @@ class LoginRequest extends FormRequest
             'email.required' => 'Alamat email wajib diisi.',
             'email.email' => 'Format alamat email tidak valid.',
             'password.required' => 'Password wajib diisi.',
+            'captcha.required' => 'Kode keamanan (CAPTCHA) wajib diisi.',
+        ];
+    }
+
+    /**
+     * @return array<int, callable(Validator): void>
+     */
+    public function after(): array
+    {
+        return [
+            function (Validator $validator): void {
+                if (! (bool) config('captcha.enabled', true)) {
+                    return;
+                }
+
+                $captchaService = app(CaptchaService::class);
+
+                if ($validator->errors()->has('captcha')) {
+                    $captchaService->forget($this, CaptchaService::CONTEXT_LOGIN);
+
+                    return;
+                }
+
+                if (! $captchaService->verifyAndConsume($this, CaptchaService::CONTEXT_LOGIN, $this->input('captcha'))) {
+                    $validator->errors()->add('captcha', 'Kode keamanan (CAPTCHA) tidak sesuai atau sudah kedaluwarsa. Silakan coba lagi.');
+                }
+            },
         ];
     }
 
@@ -103,27 +154,50 @@ class LoginRequest extends FormRequest
         $user = User::query()->with('role')->where('email', $email)->first();
 
         if ($user === null) {
-            Hash::check($password, self::DUMMY_PASSWORD_HASH);
-            $this->recordFailedAttempt();
+            Hash::check($password, $this->dummyPasswordHash());
+            $this->recordFailedAttempt(
+                email: $email,
+                reason: 'email tidak terdaftar',
+            );
         }
 
         if (! Hash::check($password, $user->password)) {
-            $this->recordFailedAttempt();
+            $this->recordFailedAttempt(
+                email: $email,
+                reason: 'password salah',
+                subject: $user,
+            );
         }
 
         if (! $user->isActive()) {
             $this->recordFailedAttempt(
-                customMessage: 'Akun Anda tidak aktif. Silakan hubungi administrator perpustakaan.'
+                email: $email,
+                reason: 'akun tidak aktif',
+                subject: $user,
+                customMessage: 'Akun Anda tidak aktif. Silakan hubungi administrator perpustakaan.',
             );
         }
 
         Auth::login($user, $this->boolean('remember'));
 
         $this->clearRateLimitingState();
+        Cache::put($this->knownIpCacheKey(), true, now()->addDays(30));
     }
 
     /**
-     * Pastikan percobaan login tidak sedang berada dalam masa lockout (baik per akun maupun per IP).
+     * Bangkitkan dan cache dummy bcrypt hash dengan rounds yang sama persis seperti akun terdaftar.
+     */
+    public function dummyPasswordHash(): string
+    {
+        $rounds = (int) config('hashing.bcrypt.rounds', 12);
+
+        return self::$dummyHashes[$rounds] ??= Hash::make('rtb-dummy-timing-equalizer-secret-key', [
+            'rounds' => $rounds,
+        ]);
+    }
+
+    /**
+     * Pastikan percobaan login tidak sedang berada dalam masa lockout (baik per IP, per akun|IP, maupun lintas IP).
      *
      * @throws ValidationException
      */
@@ -132,6 +206,8 @@ class LoginRequest extends FormRequest
         if (RateLimiter::tooManyAttempts($this->ipLockoutKey(), 1)) {
             event(new Lockout($this));
 
+            $this->logThrottledLockoutAttempt($this->ipLockoutKey(), 'alamat IP sedang diblokir sementara');
+
             $seconds = RateLimiter::availableIn($this->ipLockoutKey());
 
             throw ValidationException::withMessages([
@@ -139,17 +215,29 @@ class LoginRequest extends FormRequest
             ]);
         }
 
-        if (! RateLimiter::tooManyAttempts($this->lockoutKey(), 1)) {
-            return;
+        if (RateLimiter::tooManyAttempts($this->lockoutKey(), 1)) {
+            event(new Lockout($this));
+
+            $this->logThrottledLockoutAttempt($this->lockoutKey(), 'akun sedang dikunci sementara karena terlalu banyak percobaan');
+
+            $seconds = RateLimiter::availableIn($this->lockoutKey());
+
+            throw ValidationException::withMessages([
+                'email' => $this->formatLockoutMessage($seconds),
+            ]);
         }
 
-        event(new Lockout($this));
+        if (RateLimiter::tooManyAttempts($this->globalEmailLockoutKey(), 1) && ! Cache::has($this->knownIpCacheKey())) {
+            event(new Lockout($this));
 
-        $seconds = RateLimiter::availableIn($this->lockoutKey());
+            $this->logThrottledLockoutAttempt($this->globalEmailLockoutKey(), 'email sedang dikunci sementara karena percobaan lintas IP');
 
-        throw ValidationException::withMessages([
-            'email' => $this->formatLockoutMessage($seconds),
-        ]);
+            $seconds = RateLimiter::availableIn($this->globalEmailLockoutKey());
+
+            throw ValidationException::withMessages([
+                'email' => $this->formatLockoutMessage($seconds),
+            ]);
+        }
     }
 
     /**
@@ -157,10 +245,15 @@ class LoginRequest extends FormRequest
      *
      * @throws ValidationException
      */
-    private function recordFailedAttempt(?string $customMessage = null): never
-    {
+    private function recordFailedAttempt(
+        string $email,
+        string $reason,
+        ?User $subject = null,
+        ?string $customMessage = null,
+    ): never {
         $ipAttempts = RateLimiter::hit($this->ipThrottleKey(), self::IP_DECAY_SECONDS);
         $attempts = RateLimiter::hit($this->throttleKey(), self::ATTEMPT_DECAY_SECONDS);
+        $globalEmailAttempts = RateLimiter::hit($this->globalEmailThrottleKey(), self::GLOBAL_EMAIL_DECAY_SECONDS);
 
         if ($attempts >= self::MAX_ATTEMPTS) {
             $tier = ((int) Cache::get($this->tierKey(), 0)) + 1;
@@ -172,6 +265,8 @@ class LoginRequest extends FormRequest
             RateLimiter::hit($this->lockoutKey(), $lockoutSeconds);
 
             event(new Lockout($this));
+
+            $this->logFailedLogin($email, "{$reason}; akun dikunci sementara", $subject);
 
             $seconds = RateLimiter::availableIn($this->lockoutKey());
 
@@ -186,6 +281,8 @@ class LoginRequest extends FormRequest
 
             event(new Lockout($this));
 
+            $this->logFailedLogin($email, "{$reason}; alamat IP diblokir sementara", $subject);
+
             $seconds = RateLimiter::availableIn($this->ipLockoutKey());
 
             throw ValidationException::withMessages([
@@ -193,18 +290,61 @@ class LoginRequest extends FormRequest
             ]);
         }
 
+        if ($globalEmailAttempts >= self::MAX_GLOBAL_EMAIL_ATTEMPTS) {
+            RateLimiter::clear($this->globalEmailThrottleKey());
+            RateLimiter::hit($this->globalEmailLockoutKey(), self::GLOBAL_EMAIL_LOCKOUT_SECONDS);
+
+            if (! Cache::has($this->knownIpCacheKey())) {
+                event(new Lockout($this));
+
+                $this->logFailedLogin($email, "{$reason}; email dikunci sementara (lintas IP)", $subject);
+
+                $seconds = RateLimiter::availableIn($this->globalEmailLockoutKey());
+
+                throw ValidationException::withMessages([
+                    'email' => $this->formatLockoutMessage($seconds),
+                ]);
+            }
+        }
+
+        $this->logFailedLogin($email, $reason, $subject);
+
         throw ValidationException::withMessages([
             'email' => $customMessage ?? 'Email atau password yang Anda masukkan salah.',
         ]);
+    }
+
+    private function logFailedLogin(string $email, string $reason, ?User $subject = null): void
+    {
+        ActivityLogger::record(
+            action: ActivityLog::ACTION_LOGIN_FAILED,
+            description: "Gagal login untuk email {$email} ({$reason}).",
+            subject: $subject,
+            actor: null,
+            request: $this,
+        );
+    }
+
+    private function logThrottledLockoutAttempt(string $lockoutKey, string $reason): void
+    {
+        if (! Cache::add($lockoutKey.'|logged', true, 60)) {
+            return;
+        }
+
+        $email = Str::lower((string) $this->string('email'));
+
+        $this->logFailedLogin($email, $reason);
     }
 
     private function clearRateLimitingState(): void
     {
         RateLimiter::clear($this->throttleKey());
         RateLimiter::clear($this->lockoutKey());
-        RateLimiter::clear($this->ipThrottleKey());
-        RateLimiter::clear($this->ipLockoutKey());
+        RateLimiter::clear($this->globalEmailThrottleKey());
+        RateLimiter::clear($this->globalEmailLockoutKey());
         Cache::forget($this->tierKey());
+        Cache::forget($this->lockoutKey().'|logged');
+        Cache::forget($this->globalEmailLockoutKey().'|logged');
     }
 
     private function formatLockoutMessage(int $seconds): string
@@ -241,5 +381,24 @@ class LoginRequest extends FormRequest
     public function ipLockoutKey(): string
     {
         return $this->ipThrottleKey().'|lockout';
+    }
+
+    public function globalEmailThrottleKey(): string
+    {
+        return 'login-email|'.Str::transliterate(Str::lower((string) $this->input('email', '')));
+    }
+
+    public function globalEmailLockoutKey(): string
+    {
+        return $this->globalEmailThrottleKey().'|lockout';
+    }
+
+    public function knownIpCacheKey(): string
+    {
+        return 'login-known-ip|'.hash_hmac(
+            'sha256',
+            Str::lower((string) $this->input('email', '')).'|'.$this->ip(),
+            (string) config('app.key', 'rtb-fallback-key'),
+        );
     }
 }
