@@ -72,6 +72,9 @@ class CaptchaSecurityTest extends TestCase
             $this->assertStringContainsString('no-store', (string) $res->headers->get('Cache-Control'));
             $this->assertStringStartsWith("\x89PNG\r\n\x1a\n", (string) $res->getContent());
             $this->assertSame((int) config('captcha.length', 6), strlen($code));
+            $this->assertMatchesRegularExpression('/[A-Z]/', $code);
+            $this->assertMatchesRegularExpression('/[a-z]/', $code);
+            $this->assertMatchesRegularExpression('/[2-9]/', $code);
         }
 
         $this->get('/captcha/other')->assertNotFound();
@@ -139,12 +142,24 @@ class CaptchaSecurityTest extends TestCase
             ->assertSessionHasErrors('captcha');
         $this->assertGuest();
 
-        // 4. CAPTCHA benar (case-insensitive) + password benar -> sukses
+        // 4a. CAPTCHA salah kapitalisasi (case-sensitive) -> ditolak dan hangus
         [$_, $code3] = $this->fetchCaptchaAndCaptureCode('login');
+        $this->from(route('login'))
+            ->post(route('login'), [
+                'email' => $user->email,
+                'password' => 'CorrectPassphrase123!',
+                'captcha' => strtoupper($code3),
+            ])
+            ->assertRedirect(route('login'))
+            ->assertSessionHasErrors('captcha');
+        $this->assertGuest();
+
+        // 4b. CAPTCHA benar (persis sesuai huruf besar/kecil/angka) + password benar -> sukses
+        [$_, $code4] = $this->fetchCaptchaAndCaptureCode('login');
         $this->post(route('login'), [
             'email' => $user->email,
             'password' => 'CorrectPassphrase123!',
-            'captcha' => strtolower($code3),
+            'captcha' => $code4,
         ])->assertRedirect(route('dashboard'));
         $this->assertAuthenticatedAs($user);
     }

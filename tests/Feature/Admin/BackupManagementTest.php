@@ -5,9 +5,12 @@ namespace Tests\Feature\Admin;
 use App\Models\Book;
 use App\Models\Category;
 use App\Models\User;
+use App\Services\BackupScheduleService;
 use App\Services\BackupService;
 use Database\Seeders\RoleSeeder;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
@@ -32,12 +35,19 @@ class BackupManagementTest extends TestCase
         $sampleFile = 'backup-rtb-20261119-020000-abc123-db.zip';
 
         $this->get(route('admin.backups.index'))->assertRedirect(route('login'));
+        $this->post(route('admin.backups.verify-upload'))->assertRedirect(route('login'));
+        $this->put(route('admin.backups.schedule.update'))->assertRedirect(route('login'));
+        $this->delete(route('admin.backups.schedule.reset'))->assertRedirect(route('login'));
 
         foreach ([$anggota, $petugas] as $user) {
             $this->actingAs($user)->get(route('admin.backups.index'))->assertForbidden();
             $this->actingAs($user)->post(route('admin.backups.store'), ['type' => 'db'])->assertForbidden();
             $this->actingAs($user)->post(route('admin.backups.prune'))->assertForbidden();
+            $this->actingAs($user)->put(route('admin.backups.schedule.update'))->assertForbidden();
+            $this->actingAs($user)->delete(route('admin.backups.schedule.reset'))->assertForbidden();
+            $this->actingAs($user)->post(route('admin.backups.verify-upload'))->assertForbidden();
             $this->actingAs($user)->post(route('admin.backups.verify', $sampleFile))->assertForbidden();
+            $this->actingAs($user)->get(route('admin.backups.checksum', $sampleFile))->assertForbidden();
             $this->actingAs($user)->get(route('admin.backups.download', $sampleFile))->assertForbidden();
             $this->actingAs($user)->delete(route('admin.backups.destroy', $sampleFile))->assertForbidden();
         }
@@ -293,5 +303,250 @@ class BackupManagementTest extends TestCase
         $this->assertDatabaseHas('activity_logs', [
             'action' => 'backup.verified',
         ]);
+    }
+
+    public function test_admin_can_view_archive_sha256_and_download_checksum_sidecar_file(): void
+    {
+        config(['library.backup.archive_password' => 'ChecksumSecretKey123!']);
+
+        $admin = User::factory()->admin()->create();
+        $service = app(BackupService::class);
+        $result = $service->createBackup('db', $admin);
+
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $result['archive_sha256']);
+
+        $backups = $service->listBackups();
+        $this->assertCount(1, $backups);
+        $this->assertSame($result['archive_sha256'], $backups[0]['sha256']);
+
+        $checksumRes = $this->actingAs($admin)
+            ->get(route('admin.backups.checksum', $result['filename']));
+
+        $checksumRes->assertOk();
+        $checksumRes->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->assertSame("{$result['archive_sha256']} *{$result['filename']}\n", $checksumRes->getContent());
+
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => $admin->id,
+            'action' => 'backup.checksum_downloaded',
+        ]);
+    }
+
+    public function test_admin_can_verify_uploaded_backup_authenticity_and_detect_hash_mismatch_forged_signature_or_injected_file(): void
+    {
+        config(['library.backup.archive_password' => 'UploadVerifySecret123!']);
+
+        $admin = User::factory()->admin()->create();
+        $service = app(BackupService::class);
+        $result = $service->createBackup('db', $admin);
+
+        $rawZip = (string) Storage::disk('local')->get($result['path']);
+        $expectedSha256 = $result['archive_sha256'];
+
+        // 1. Upload arsip asli + hash SHA-256 pembanding huruf besar (simulasi Get-FileHash) -> VALID
+        $validUpload = UploadedFile::fake()->createWithContent($result['filename'], $rawZip);
+        $okRes = $this->actingAs($admin)->post(route('admin.backups.verify-upload'), [
+            'backup_file' => $validUpload,
+            'expected_sha256' => strtoupper($expectedSha256),
+        ]);
+        $okRes->assertRedirect(route('admin.backups.index'));
+        $okRes->assertSessionHas('success');
+        $okRes->assertSessionHas('verification_report', function (array $report) use ($expectedSha256): bool {
+            return $report['valid'] === true
+                && $report['archive_sha256'] === $expectedSha256
+                && $report['sha256_matched'] === true
+                && $report['signature_valid'] === true;
+        });
+
+        // 2. Upload arsip asli tetapi hash pembanding tidak cocok -> DITOLAK
+        $mismatchUpload = UploadedFile::fake()->createWithContent($result['filename'], $rawZip);
+        $mismatchRes = $this->actingAs($admin)->post(route('admin.backups.verify-upload'), [
+            'backup_file' => $mismatchUpload,
+            'expected_sha256' => str_repeat('a', 64),
+        ]);
+        $mismatchRes->assertRedirect(route('admin.backups.index'));
+        $mismatchRes->assertSessionHas('error');
+        $mismatchRes->assertSessionHas('verification_report', function (array $report): bool {
+            return $report['valid'] === false
+                && $report['sha256_matched'] === false
+                && $report['signature_valid'] === true;
+        });
+
+        // 3. Arsip palsu buatan pihak luar (tanpa tanda tangan HMAC APP_KEY valid) -> DITOLAK
+        $forgedZipPath = tempnam(sys_get_temp_dir(), 'rtb_forged_');
+        $forgedSql = "-- RUANG TEMU BUKU SQL BACKUP DUMP\n-- END OF RUANG TEMU BUKU BACKUP DUMP\n";
+        $forgedManifest = [
+            'backup_version' => '1.0',
+            'backup_type' => 'db',
+            'encrypted' => false,
+            'files_checksum' => [
+                'database.sql' => hash('sha256', $forgedSql),
+            ],
+            'manifest_signature' => str_repeat('f', 64),
+        ];
+        $forgedZip = new ZipArchive;
+        $forgedZip->open($forgedZipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+        $forgedZip->addFromString('manifest.json', (string) json_encode($forgedManifest));
+        $forgedZip->addFromString('database.sql', $forgedSql);
+        $forgedZip->close();
+
+        $forgedUpload = UploadedFile::fake()->createWithContent('forged-backup.zip', (string) file_get_contents($forgedZipPath));
+        @unlink($forgedZipPath);
+
+        $forgedRes = $this->actingAs($admin)->post(route('admin.backups.verify-upload'), [
+            'backup_file' => $forgedUpload,
+        ]);
+        $forgedRes->assertRedirect(route('admin.backups.index'));
+        $forgedRes->assertSessionHas('error');
+        $forgedRes->assertSessionHas('verification_report', function (array $report): bool {
+            return $report['valid'] === false && $report['signature_valid'] === false;
+        });
+
+        // 4. Sisipkan berkas asing (injected.txt) ke dalam arsip asli -> DITOLAK
+        $injectedZipPath = tempnam(sys_get_temp_dir(), 'rtb_inject_');
+        file_put_contents($injectedZipPath, $rawZip);
+        $injectZip = new ZipArchive;
+        $injectZip->open($injectedZipPath);
+        $injectZip->addFromString('injected.txt', 'untrusted-payload');
+        $injectZip->close();
+
+        $injectReport = $service->verifyArchivePath($injectedZipPath, $result['filename']);
+        @unlink($injectedZipPath);
+
+        $this->assertFalse($injectReport['valid']);
+        $this->assertStringContainsString('injected.txt', implode(' ', $injectReport['errors']));
+    }
+
+    public function test_artisan_backup_verify_supports_external_path_and_expected_hash(): void
+    {
+        config(['library.backup.archive_password' => 'CliExternalVerify123!']);
+
+        $admin = User::factory()->admin()->create();
+        $service = app(BackupService::class);
+        $result = $service->createBackup('db', $admin);
+
+        $externalPath = tempnam(sys_get_temp_dir(), 'rtb_cli_ext_').'.zip';
+        file_put_contents($externalPath, (string) Storage::disk('local')->get($result['path']));
+
+        try {
+            $this->artisan('app:backup-verify', [
+                '--path' => $externalPath,
+                '--hash' => $result['archive_sha256'],
+            ])->assertExitCode(0);
+
+            $this->artisan('app:backup-verify', [
+                '--path' => $externalPath,
+                '--hash' => str_repeat('0', 64),
+            ])->assertExitCode(1);
+        } finally {
+            if (is_file($externalPath)) {
+                @unlink($externalPath);
+            }
+        }
+    }
+
+    public function test_admin_can_update_and_reset_backup_schedule_and_scheduler_reflects_changes(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $scheduleService = app(BackupScheduleService::class);
+
+        $indexRes = $this->actingAs($admin)->get(route('admin.backups.index'));
+        $indexRes->assertOk();
+        $indexRes->assertSee('Pengaturan Jadwal Otomatis');
+        $indexRes->assertSee('2 Jadwal Aktif');
+
+        $updateRes = $this->actingAs($admin)->put(route('admin.backups.schedule.update'), [
+            'db_enabled' => '1',
+            'db_frequency' => 'twice_daily',
+            'db_time' => '04:15',
+            'db_day_of_week' => 2,
+            'full_enabled' => '1',
+            'full_frequency' => 'monthly',
+            'full_time' => '01:45',
+            'full_day_of_week' => 0,
+            'full_day_of_month' => 15,
+            'verify_time' => '05:00',
+            // verify_enabled & auto_prune sengaja tidak dikirim (false)
+        ]);
+
+        $updateRes->assertRedirect(route('admin.backups.index'));
+        $updateRes->assertSessionHas('success');
+
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => $admin->id,
+            'action' => 'backup.schedule_updated',
+        ]);
+
+        $customSchedule = new Schedule;
+        $scheduleService->registerSchedule($customSchedule);
+        $events = $customSchedule->events();
+
+        $this->assertCount(2, $events);
+        $this->assertSame('15 4,16 * * *', $events[0]->expression);
+        $this->assertStringContainsString('app:backup --type=db', (string) $events[0]->command);
+        $this->assertStringNotContainsString('--prune', (string) $events[0]->command);
+        $this->assertSame('45 1 15 * *', $events[1]->expression);
+        $this->assertStringContainsString('app:backup --type=full', (string) $events[1]->command);
+        $this->assertStringNotContainsString('--prune', (string) $events[1]->command);
+
+        $resetRes = $this->actingAs($admin)->delete(route('admin.backups.schedule.reset'));
+        $resetRes->assertRedirect(route('admin.backups.index'));
+        $resetRes->assertSessionHas('success');
+
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => $admin->id,
+            'action' => 'backup.schedule_reset',
+        ]);
+
+        $defaultSchedule = new Schedule;
+        $scheduleService->registerSchedule($defaultSchedule);
+        $defaultEvents = $defaultSchedule->events();
+
+        $this->assertCount(3, $defaultEvents);
+        $this->assertSame('0 2 * * *', $defaultEvents[0]->expression);
+        $this->assertStringContainsString('app:backup --type=db --prune', (string) $defaultEvents[0]->command);
+        $this->assertSame('30 2 * * *', $defaultEvents[1]->expression);
+        $this->assertStringContainsString('app:backup-verify', (string) $defaultEvents[1]->command);
+        $this->assertSame('0 3 * * 0', $defaultEvents[2]->expression);
+        $this->assertStringContainsString('app:backup --type=full --prune', (string) $defaultEvents[2]->command);
+    }
+
+    public function test_tampered_backup_schedule_signature_falls_back_to_defaults_and_invalid_schedule_inputs_are_rejected(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $scheduleService = app(BackupScheduleService::class);
+
+        $scheduleService->saveSchedule([
+            'auto_prune' => true,
+            'db' => ['enabled' => true, 'frequency' => 'daily', 'time' => '06:30', 'day_of_week' => 0],
+            'full' => ['enabled' => true, 'frequency' => 'weekly', 'time' => '03:00', 'day_of_week' => 0, 'day_of_month' => 1],
+            'verify' => ['enabled' => true, 'time' => '02:30'],
+        ], $admin);
+
+        $this->assertSame('06:30', $scheduleService->getSchedule()['db']['time']);
+
+        // Manipulasi isi berkas backup_schedule.json tanpa memperbarui tanda tangan HMAC
+        $decoded = json_decode((string) Storage::disk('local')->get('backup_schedule.json'), true);
+        $decoded['db']['time'] = '23:59';
+        Storage::disk('local')->put('backup_schedule.json', (string) json_encode($decoded));
+
+        $this->assertSame('02:00', $scheduleService->getSchedule()['db']['time']);
+
+        // Input tidak valid harus ditolak oleh validasi whitelist
+        $invalidRes = $this->actingAs($admin)
+            ->from(route('admin.backups.index'))
+            ->put(route('admin.backups.schedule.update'), [
+                'db_frequency' => 'every_minute',
+                'db_time' => '99:99',
+                'db_day_of_week' => 0,
+                'full_frequency' => 'monthly',
+                'full_time' => '03:00',
+                'full_day_of_week' => 0,
+                'full_day_of_month' => 31,
+                'verify_time' => '02:30',
+            ]);
+
+        $invalidRes->assertRedirect(route('admin.backups.index'));
+        $invalidRes->assertSessionHasErrors(['db_frequency', 'db_time', 'full_day_of_month']);
     }
 }

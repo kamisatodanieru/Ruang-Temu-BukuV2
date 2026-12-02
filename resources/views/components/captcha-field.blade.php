@@ -32,11 +32,14 @@
                type="text"
                required
                autocomplete="off"
-               autocapitalize="characters"
+               autocapitalize="none"
+               autocorrect="off"
                spellcheck="false"
                maxlength="10"
-               placeholder="Masukkan karakter pada gambar"
-               class="mt-2 block w-full rounded-xl border bg-slate-50/50 px-3.5 py-2.5 font-mono text-sm uppercase tracking-widest shadow-sm {{ $errors->has('captcha') ? 'border-rose-500' : 'border-slate-300' }}">
+               placeholder="Masukkan karakter (peka huruf besar/kecil)"
+               class="mt-2 block w-full rounded-xl border bg-slate-50/50 px-3.5 py-2.5 font-mono text-sm tracking-widest shadow-sm {{ $errors->has('captcha') ? 'border-rose-500' : 'border-slate-300' }}">
+
+        <p class="mt-1 text-[11px] text-slate-500">Perhatikan kombinasi huruf besar, huruf kecil, dan angka.</p>
 
         @error('captcha')
             <p class="mt-1.5 text-xs text-rose-600">{{ $message }}</p>

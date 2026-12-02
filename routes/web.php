@@ -176,10 +176,23 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::post('backups/prune', [AdminBackupController::class, 'prune'])
                 ->middleware('throttle:10,1')
                 ->name('backups.prune');
+            Route::put('backups/schedule', [AdminBackupController::class, 'updateSchedule'])
+                ->middleware('throttle:10,1')
+                ->name('backups.schedule.update');
+            Route::delete('backups/schedule', [AdminBackupController::class, 'resetSchedule'])
+                ->middleware('throttle:10,1')
+                ->name('backups.schedule.reset');
+            Route::post('backups/verify-upload', [AdminBackupController::class, 'verifyUpload'])
+                ->middleware('throttle:10,1')
+                ->name('backups.verify-upload');
             Route::post('backups/{filename}/verify', [AdminBackupController::class, 'verify'])
                 ->where('filename', '[^/]+')
                 ->middleware('throttle:10,1')
                 ->name('backups.verify');
+            Route::get('backups/{filename}/checksum', [AdminBackupController::class, 'checksum'])
+                ->where('filename', '[^/]+')
+                ->middleware('throttle:20,1')
+                ->name('backups.checksum');
             Route::get('backups/{filename}/download', [AdminBackupController::class, 'download'])
                 ->where('filename', '[^/]+')
                 ->middleware(['password.confirm', 'throttle:10,1'])

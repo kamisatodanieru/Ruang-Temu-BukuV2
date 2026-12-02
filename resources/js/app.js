@@ -138,6 +138,44 @@ function refreshCaptcha(btn) {
     }
 }
 
+function copyTextToClipboard(btn) {
+    const text = btn.dataset.copyText;
+    if (!text) return;
+
+    const labelEl = btn.querySelector('[data-copy-label]') || btn;
+    if (!btn.dataset.originalLabel) {
+        btn.dataset.originalLabel = labelEl.textContent;
+    }
+
+    const markCopied = () => {
+        labelEl.textContent = 'Tersalin!';
+        clearTimeout(btn._copyResetTimer);
+        btn._copyResetTimer = setTimeout(() => {
+            labelEl.textContent = btn.dataset.originalLabel;
+        }, 1500);
+    };
+
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(markCopied).catch(() => {});
+        return;
+    }
+
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.select();
+    try {
+        if (document.execCommand('copy')) {
+            markCopied();
+        }
+    } finally {
+        document.body.removeChild(textarea);
+    }
+}
+
 document.addEventListener('click', (event) => {
     const actionEl = event.target.closest('[data-action]');
     if (actionEl) {
@@ -177,10 +215,40 @@ document.addEventListener('click', (event) => {
     const captchaRefreshBtn = event.target.closest('[data-captcha-refresh]');
     if (captchaRefreshBtn) {
         refreshCaptcha(captchaRefreshBtn);
+        return;
+    }
+
+    const copyBtn = event.target.closest('[data-copy-text]');
+    if (copyBtn) {
+        copyTextToClipboard(copyBtn);
     }
 });
 
+function syncBackupScheduleFields() {
+    const dbSelect = document.querySelector('select[data-schedule-frequency="db"]');
+    const dbWeekly = document.querySelector('[data-schedule-field="db-weekly"]');
+    if (dbSelect && dbWeekly) {
+        dbWeekly.classList.toggle('hidden', dbSelect.value !== 'weekly');
+    }
+
+    const fullSelect = document.querySelector('select[data-schedule-frequency="full"]');
+    const fullWeekly = document.querySelector('[data-schedule-field="full-weekly"]');
+    const fullMonthly = document.querySelector('[data-schedule-field="full-monthly"]');
+    if (fullSelect) {
+        if (fullWeekly) {
+            fullWeekly.classList.toggle('hidden', fullSelect.value !== 'weekly');
+        }
+        if (fullMonthly) {
+            fullMonthly.classList.toggle('hidden', fullSelect.value !== 'monthly');
+        }
+    }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+    syncBackupScheduleFields();
+    document.querySelectorAll('select[data-schedule-frequency]').forEach((selectEl) => {
+        selectEl.addEventListener('change', syncBackupScheduleFields);
+    });
     const okBtn = document.getElementById('rtb-confirm-ok');
     if (okBtn) {
         okBtn.addEventListener('click', () => {

@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use RuntimeException;
+use Throwable;
 use ZipArchive;
 
 class BackupService
@@ -41,6 +42,7 @@ class BackupService
      *     filename: string,
      *     path: string,
      *     size_bytes: int,
+     *     archive_sha256: string,
      *     backup_type: string,
      *     encrypted: bool,
      *     total_records: int,
@@ -194,6 +196,11 @@ class BackupService
                     throw new RuntimeException('Gagal membentuk berkas arsip cadangan sementara.');
                 }
 
+                $archiveSha256 = hash_file('sha256', $tempZipPath);
+                if ($archiveSha256 === false) {
+                    throw new RuntimeException('Gagal menghitung hash SHA-256 arsip cadangan.');
+                }
+
                 $storagePath = $this->backupDirectory().'/'.$filename;
                 $backupDisk = Storage::disk($this->backupDisk());
                 $readStream = fopen($tempZipPath, 'rb');
@@ -211,6 +218,7 @@ class BackupService
                     'filename' => $filename,
                     'path' => $storagePath,
                     'size_bytes' => $sizeBytes,
+                    'archive_sha256' => $archiveSha256,
                     'backup_type' => $normalizedType,
                     'encrypted' => $isEncrypted,
                     'total_records' => $dump['total_records'],
@@ -229,42 +237,80 @@ class BackupService
     }
 
     /**
-     * Verifikasi keandalan arsip dan integritas SHA-256 sesuai NIST SP 800-53 CP-9(1) & CIS 11.5.
-     *
-     * @return array{
-     *     valid: bool,
-     *     filename: string,
-     *     checked_files: int,
-     *     encrypted: bool,
-     *     errors: list<string>,
-     *     manifest: array<string, mixed>|null
-     * }
+     * Hitung hash SHA-256 berkas arsip (.zip) utuh di penyimpanan cadangan.
      */
-    public function verifyBackup(string $filename): array
+    public function archiveSha256(string $filename): ?string
     {
         if (! $this->isValidFilename($filename)) {
-            throw new InvalidArgumentException('Format nama file backup tidak valid.');
+            return null;
         }
 
         $disk = Storage::disk($this->backupDisk());
         $storagePath = $this->backupDirectory().'/'.$filename;
 
         if (! $disk->exists($storagePath)) {
-            return [
-                'valid' => false,
-                'filename' => $filename,
-                'checked_files' => 0,
-                'encrypted' => false,
-                'errors' => ['File backup tidak ditemukan pada media penyimpanan.'],
-                'manifest' => null,
-            ];
+            return null;
+        }
+
+        $localZipPath = $this->resolveLocalDiskPath($disk, $storagePath);
+        if ($localZipPath !== null) {
+            $hash = hash_file('sha256', $localZipPath);
+
+            return $hash !== false ? $hash : null;
+        }
+
+        $raw = $disk->get($storagePath);
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+
+        return hash('sha256', $raw);
+    }
+
+    /**
+     * Verifikasi keandalan arsip dan integritas SHA-256 sesuai NIST SP 800-53 CP-9(1) & CIS 11.5.
+     *
+     * @return array{
+     *     valid: bool,
+     *     filename: string,
+     *     archive_sha256: string|null,
+     *     expected_sha256: string|null,
+     *     sha256_matched: bool|null,
+     *     signature_valid: bool,
+     *     checked_files: int,
+     *     encrypted: bool,
+     *     encryption_algorithm: string,
+     *     errors: list<string>,
+     *     manifest: array<string, mixed>|null
+     * }
+     */
+    public function verifyBackup(string $filename, ?string $expectedSha256 = null): array
+    {
+        if (! $this->isValidFilename($filename)) {
+            throw new InvalidArgumentException('Format nama file backup tidak valid.');
+        }
+
+        $normalizedExpected = $this->normalizeExpectedSha256($expectedSha256);
+        $disk = Storage::disk($this->backupDisk());
+        $storagePath = $this->backupDirectory().'/'.$filename;
+
+        if (! $disk->exists($storagePath)) {
+            return $this->buildVerificationReport(
+                valid: false,
+                filename: $filename,
+                archiveSha256: null,
+                expectedSha256: $normalizedExpected,
+                sha256Matched: $normalizedExpected !== null ? false : null,
+                signatureValid: false,
+                checkedFiles: 0,
+                encrypted: false,
+                encryptionAlgorithm: 'none',
+                errors: ['File backup tidak ditemukan pada media penyimpanan.'],
+                manifest: null,
+            );
         }
 
         $tempZipPath = null;
-        $errors = [];
-        $checkedFiles = 0;
-        $isEncrypted = false;
-        $manifest = null;
 
         try {
             $localZipPath = $this->resolveLocalDiskPath($disk, $storagePath);
@@ -273,106 +319,204 @@ class BackupService
             if ($zipTargetPath === null) {
                 $rawZip = $disk->get($storagePath);
                 if ($rawZip === null || $rawZip === '') {
-                    return [
-                        'valid' => false,
-                        'filename' => $filename,
-                        'checked_files' => 0,
-                        'encrypted' => false,
-                        'errors' => ['File backup kosong atau tidak dapat dibaca.'],
-                        'manifest' => null,
-                    ];
+                    return $this->buildVerificationReport(
+                        valid: false,
+                        filename: $filename,
+                        archiveSha256: null,
+                        expectedSha256: $normalizedExpected,
+                        sha256Matched: $normalizedExpected !== null ? false : null,
+                        signatureValid: false,
+                        checkedFiles: 0,
+                        encrypted: false,
+                        encryptionAlgorithm: 'none',
+                        errors: ['File backup kosong atau tidak dapat dibaca.'],
+                        manifest: null,
+                    );
                 }
 
                 $tempZipPath = $this->createTempFilePath('rtb_verify_');
                 file_put_contents($tempZipPath, $rawZip);
                 $zipTargetPath = $tempZipPath;
-            } elseif ((filesize($zipTargetPath) ?: 0) <= 0) {
-                return [
-                    'valid' => false,
-                    'filename' => $filename,
-                    'checked_files' => 0,
-                    'encrypted' => false,
-                    'errors' => ['File backup kosong atau tidak dapat dibaca.'],
-                    'manifest' => null,
-                ];
             }
 
-            $zip = new ZipArchive;
-            if ($zip->open($zipTargetPath, ZipArchive::RDONLY) !== true) {
-                return [
-                    'valid' => false,
-                    'filename' => $filename,
-                    'checked_files' => 0,
-                    'encrypted' => false,
-                    'errors' => ['Arsip ZIP rusak dan tidak dapat dibuka.'],
-                    'manifest' => null,
-                ];
+            return $this->verifyArchivePath($zipTargetPath, $filename, $expectedSha256);
+        } finally {
+            if ($tempZipPath !== null && is_file($tempZipPath)) {
+                @unlink($tempZipPath);
             }
+        }
+    }
 
+    /**
+     * Verifikasi 3 lapis atas berkas .zip cadangan pada path lokal (termasuk berkas unggahan eksternal):
+     * (1) Outer SHA-256 .zip, (2) Enkripsi AES-256, dan (3) Tanda tangan HMAC-SHA256 + SHA-256 komponen internal.
+     *
+     * @return array{
+     *     valid: bool,
+     *     filename: string,
+     *     archive_sha256: string|null,
+     *     expected_sha256: string|null,
+     *     sha256_matched: bool|null,
+     *     signature_valid: bool,
+     *     checked_files: int,
+     *     encrypted: bool,
+     *     encryption_algorithm: string,
+     *     errors: list<string>,
+     *     manifest: array<string, mixed>|null
+     * }
+     */
+    public function verifyArchivePath(string $zipFilePath, ?string $displayFilename = null, ?string $expectedSha256 = null): array
+    {
+        $filename = ($displayFilename !== null && trim($displayFilename) !== '')
+            ? basename($displayFilename)
+            : basename($zipFilePath);
+        $normalizedExpected = $this->normalizeExpectedSha256($expectedSha256);
+
+        if (! is_file($zipFilePath) || (filesize($zipFilePath) ?: 0) <= 0) {
+            return $this->buildVerificationReport(
+                valid: false,
+                filename: $filename,
+                archiveSha256: null,
+                expectedSha256: $normalizedExpected,
+                sha256Matched: $normalizedExpected !== null ? false : null,
+                signatureValid: false,
+                checkedFiles: 0,
+                encrypted: false,
+                encryptionAlgorithm: 'none',
+                errors: ['File backup kosong atau tidak dapat dibaca.'],
+                manifest: null,
+            );
+        }
+
+        // Lapis 1: Hitung SHA-256 berkas .zip utuh & bandingkan dengan hash pembanding bila disediakan
+        $computedZipHash = hash_file('sha256', $zipFilePath);
+        $archiveSha256 = $computedZipHash !== false ? $computedZipHash : null;
+        $sha256Matched = null;
+        $errors = [];
+
+        if ($normalizedExpected !== null) {
+            if (preg_match('/^[a-f0-9]{64}$/', $normalizedExpected) !== 1) {
+                $sha256Matched = false;
+                $errors[] = 'Format hash SHA-256 pembanding tidak valid (wajib 64 karakter heksadesimal).';
+            } else {
+                $sha256Matched = $archiveSha256 !== null && hash_equals($normalizedExpected, $archiveSha256);
+                if (! $sha256Matched) {
+                    $errors[] = 'Hash SHA-256 file arsip (.zip) tidak cocok dengan hash pembanding.';
+                }
+            }
+        }
+
+        $checkedFiles = 0;
+        $isEncrypted = false;
+        $encryptionAlgorithm = 'none';
+        $signatureValid = false;
+        $manifest = null;
+
+        // Lapis 2: Buka arsip ZIP dan validasi enkripsi AES-256
+        $zip = new ZipArchive;
+        if ($zip->open($zipFilePath, ZipArchive::RDONLY) !== true) {
+            $errors[] = 'Arsip ZIP rusak dan tidak dapat dibuka.';
+
+            return $this->buildVerificationReport(
+                valid: false,
+                filename: $filename,
+                archiveSha256: $archiveSha256,
+                expectedSha256: $normalizedExpected,
+                sha256Matched: $sha256Matched,
+                signatureValid: false,
+                checkedFiles: 0,
+                encrypted: false,
+                encryptionAlgorithm: 'none',
+                errors: $errors,
+                manifest: null,
+            );
+        }
+
+        try {
             $manifestStat = $zip->statName('manifest.json');
             $manifestEncrypted = is_array($manifestStat)
                 && (($manifestStat['encryption_method'] ?? 0) === ZipArchive::EM_AES_256);
 
             if ($manifestEncrypted) {
                 $isEncrypted = true;
+                $encryptionAlgorithm = 'AES-256';
                 $password = $this->archivePassword();
                 if ($password === '') {
-                    $zip->close();
+                    $errors[] = 'Kata sandi enkripsi arsip belum diatur.';
 
-                    return [
-                        'valid' => false,
-                        'filename' => $filename,
-                        'checked_files' => 0,
-                        'encrypted' => true,
-                        'errors' => ['Kata sandi enkripsi arsip belum diatur.'],
-                        'manifest' => null,
-                    ];
+                    return $this->buildVerificationReport(
+                        valid: false,
+                        filename: $filename,
+                        archiveSha256: $archiveSha256,
+                        expectedSha256: $normalizedExpected,
+                        sha256Matched: $sha256Matched,
+                        signatureValid: false,
+                        checkedFiles: 0,
+                        encrypted: true,
+                        encryptionAlgorithm: 'AES-256',
+                        errors: $errors,
+                        manifest: null,
+                    );
                 }
                 $zip->setPassword($password);
             }
 
             $manifestRaw = @$zip->getFromName('manifest.json');
             if ($manifestRaw === false) {
-                $zip->close();
+                $errors[] = $manifestEncrypted
+                    ? 'Kata sandi enkripsi arsip tidak cocok atau manifest rusak.'
+                    : 'Data informasi arsip tidak ditemukan.';
 
-                return [
-                    'valid' => false,
-                    'filename' => $filename,
-                    'checked_files' => 0,
-                    'encrypted' => $manifestEncrypted,
-                    'errors' => [$manifestEncrypted ? 'Kata sandi enkripsi arsip tidak cocok atau manifest rusak.' : 'Data informasi arsip tidak ditemukan.'],
-                    'manifest' => null,
-                ];
+                return $this->buildVerificationReport(
+                    valid: false,
+                    filename: $filename,
+                    archiveSha256: $archiveSha256,
+                    expectedSha256: $normalizedExpected,
+                    sha256Matched: $sha256Matched,
+                    signatureValid: false,
+                    checkedFiles: 0,
+                    encrypted: $manifestEncrypted,
+                    encryptionAlgorithm: $manifestEncrypted ? 'AES-256' : 'none',
+                    errors: $errors,
+                    manifest: null,
+                );
             }
 
             $decoded = json_decode($manifestRaw, true);
             if (! is_array($decoded)) {
-                $zip->close();
+                $errors[] = 'Data informasi arsip tidak valid atau rusak.';
 
-                return [
-                    'valid' => false,
-                    'filename' => $filename,
-                    'checked_files' => 0,
-                    'encrypted' => false,
-                    'errors' => ['Data informasi arsip tidak valid atau rusak.'],
-                    'manifest' => null,
-                ];
+                return $this->buildVerificationReport(
+                    valid: false,
+                    filename: $filename,
+                    archiveSha256: $archiveSha256,
+                    expectedSha256: $normalizedExpected,
+                    sha256Matched: $sha256Matched,
+                    signatureValid: false,
+                    checkedFiles: 0,
+                    encrypted: $manifestEncrypted,
+                    encryptionAlgorithm: $manifestEncrypted ? 'AES-256' : 'none',
+                    errors: $errors,
+                    manifest: null,
+                );
             }
 
             $manifest = $decoded;
-            $isEncrypted = (bool) ($manifest['encrypted'] ?? false);
+            $isEncrypted = (bool) ($manifest['encrypted'] ?? $manifestEncrypted);
+            $encryptionAlgorithm = (string) ($manifest['encryption_algorithm'] ?? ($isEncrypted ? 'AES-256' : 'none'));
 
-            // 1. Verifikasi tanda tangan manifest
+            // Lapis 3a: Verifikasi tanda tangan keaslian manifest (HMAC-SHA256 menggunakan APP_KEY)
             $providedSignature = (string) ($manifest['manifest_signature'] ?? '');
             $manifestForVerify = $manifest;
             unset($manifestForVerify['manifest_signature']);
             $expectedSignature = $this->signManifest($manifestForVerify);
 
-            if ($providedSignature === '' || ! hash_equals($expectedSignature, $providedSignature)) {
-                $errors[] = 'Tanda tangan arsip tidak valid atau telah diubah.';
+            $signatureValid = $providedSignature !== '' && hash_equals($expectedSignature, $providedSignature);
+            if (! $signatureValid) {
+                $errors[] = 'Tanda tangan keaslian arsip (HMAC-SHA256) tidak valid atau telah diubah.';
             }
 
-            // 2. Konfigurasi kunci dekripsi bila arsip terenkripsi
+            // Konfigurasi kunci dekripsi bila arsip terenkripsi
             if ($isEncrypted) {
                 $password = $this->archivePassword();
                 if ($password === '') {
@@ -387,27 +531,35 @@ class BackupService
                 }
             }
 
-            // 3. Verifikasi keutuhan tiap berkas di dalam arsip
+            // Lapis 3b: Verifikasi keutuhan SHA-256 tiap berkas di dalam arsip
             $checksums = $manifest['files_checksum'] ?? [];
             if (! is_array($checksums) || $checksums === [] || ! isset($checksums['database.sql'])) {
                 $errors[] = 'Daftar pemeriksaan berkas pada arsip tidak lengkap.';
             } else {
                 foreach ($checksums as $entryName => $expectedHash) {
-                    $entryContent = @$zip->getFromName((string) $entryName);
+                    $entryNameStr = (string) $entryName;
+                    if ($isEncrypted) {
+                        $entryStat = $zip->statName($entryNameStr);
+                        if (is_array($entryStat) && ($entryStat['encryption_method'] ?? 0) !== ZipArchive::EM_AES_256) {
+                            $errors[] = "Enkripsi berkas {$entryNameStr} tidak sesuai standar AES-256.";
+                        }
+                    }
+
+                    $entryContent = @$zip->getFromName($entryNameStr);
                     if ($entryContent === false) {
-                        $errors[] = "Berkas {$entryName} gagal dibaca atau kata sandi tidak cocok.";
+                        $errors[] = "Berkas {$entryNameStr} gagal dibaca atau kata sandi tidak cocok.";
 
                         continue;
                     }
 
                     $actualHash = hash('sha256', $entryContent);
                     if (! hash_equals((string) $expectedHash, $actualHash)) {
-                        $errors[] = "Berkas {$entryName} rusak atau telah diubah.";
+                        $errors[] = "Berkas {$entryNameStr} rusak atau telah diubah.";
 
                         continue;
                     }
 
-                    if ($entryName === 'database.sql') {
+                    if ($entryNameStr === 'database.sql') {
                         if (! str_starts_with($entryContent, self::SQL_HEADER_MARKER)
                             || ! str_contains($entryContent, self::SQL_FOOTER_MARKER)) {
                             $errors[] = 'Isi berkas basis data tidak utuh.';
@@ -416,23 +568,36 @@ class BackupService
 
                     $checkedFiles++;
                 }
-            }
 
-            $zip->close();
-        } finally {
-            if ($tempZipPath !== null && is_file($tempZipPath)) {
-                @unlink($tempZipPath);
+                // Lapis 3c: Pastikan tidak ada berkas asing yang disisipkan ke dalam arsip ZIP
+                for ($i = 0; $i < $zip->numFiles; $i++) {
+                    $stat = $zip->statIndex($i);
+                    $entry = is_array($stat) ? (string) ($stat['name'] ?? '') : '';
+                    if ($entry === '' || $entry === 'manifest.json') {
+                        continue;
+                    }
+                    if (! array_key_exists($entry, $checksums)) {
+                        $errors[] = "Ditemukan berkas asing tidak terdaftar di dalam arsip: {$entry}.";
+                    }
+                }
             }
+        } finally {
+            $zip->close();
         }
 
-        return [
-            'valid' => $errors === [],
-            'filename' => $filename,
-            'checked_files' => $checkedFiles,
-            'encrypted' => $isEncrypted,
-            'errors' => $errors,
-            'manifest' => $manifest,
-        ];
+        return $this->buildVerificationReport(
+            valid: $errors === [],
+            filename: $filename,
+            archiveSha256: $archiveSha256,
+            expectedSha256: $normalizedExpected,
+            sha256Matched: $sha256Matched,
+            signatureValid: $signatureValid,
+            checkedFiles: $checkedFiles,
+            encrypted: $isEncrypted,
+            encryptionAlgorithm: $encryptionAlgorithm,
+            errors: $errors,
+            manifest: $manifest,
+        );
     }
 
     /**
@@ -442,6 +607,7 @@ class BackupService
      *     filename: string,
      *     size_bytes: int,
      *     size_formatted: string,
+     *     sha256: string,
      *     created_at: Carbon,
      *     backup_type: string,
      *     encrypted: bool,
@@ -478,11 +644,16 @@ class BackupService
             $createdAt = isset($manifest['created_at'])
                 ? Carbon::parse((string) $manifest['created_at'])
                 : $lastModified;
+            $sha256 = (string) ($manifest['sha256'] ?? '');
+            if ($sha256 === '') {
+                $sha256 = $this->archiveSha256($filename) ?? '';
+            }
 
             $items[] = [
                 'filename' => $filename,
                 'size_bytes' => $sizeBytes,
                 'size_formatted' => $this->formatBytes($sizeBytes),
+                'sha256' => $sha256,
                 'created_at' => $createdAt,
                 'backup_type' => (string) ($manifest['backup_type'] ?? $typeFromFilename),
                 'encrypted' => (bool) ($manifest['encrypted'] ?? false),
@@ -765,12 +936,16 @@ class BackupService
     private function readManifestFromStorage(string $storagePath, int $sizeBytes, int $lastModifiedTimestamp): ?array
     {
         $passwordHash = substr(hash('sha256', $this->archivePassword()), 0, 12);
-        $cacheKey = 'backup_meta:v1:'.sha1("{$storagePath}:{$sizeBytes}:{$lastModifiedTimestamp}:{$passwordHash}");
+        $cacheKey = 'backup_meta:v2:'.sha1("{$storagePath}:{$sizeBytes}:{$lastModifiedTimestamp}:{$passwordHash}");
 
-        /** @var array<string, mixed>|null $cached */
-        $cached = Cache::get($cacheKey);
-        if (is_array($cached)) {
-            return $cached;
+        try {
+            /** @var array<string, mixed>|null $cached */
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached)) {
+                return $cached;
+            }
+        } catch (Throwable) {
+            // Abaikan kegagalan cache (mis. saat basis data sedang tidak tersedia)
         }
 
         $disk = Storage::disk($this->backupDisk());
@@ -790,6 +965,8 @@ class BackupService
                 file_put_contents($tempZipPath, $rawZip);
                 $zipTargetPath = $tempZipPath;
             }
+
+            $archiveSha256 = hash_file('sha256', $zipTargetPath);
 
             $zip = new ZipArchive;
             if ($zip->open($zipTargetPath, ZipArchive::RDONLY) !== true) {
@@ -814,6 +991,7 @@ class BackupService
             }
 
             $summary = [
+                'sha256' => $archiveSha256 !== false ? $archiveSha256 : '',
                 'backup_type' => (string) ($decoded['backup_type'] ?? 'db'),
                 'encrypted' => (bool) ($decoded['encrypted'] ?? false),
                 'encryption_algorithm' => (string) ($decoded['encryption_algorithm'] ?? 'none'),
@@ -823,7 +1001,11 @@ class BackupService
                 'created_by' => (string) ($decoded['created_by'] ?? 'system'),
             ];
 
-            Cache::put($cacheKey, $summary, now()->addHours(24));
+            try {
+                Cache::put($cacheKey, $summary, now()->addHours(24));
+            } catch (Throwable) {
+                // Abaikan kegagalan penulisan cache
+            }
 
             return $summary;
         } finally {
@@ -831,6 +1013,69 @@ class BackupService
                 @unlink($tempZipPath);
             }
         }
+    }
+
+    private function normalizeExpectedSha256(?string $expectedSha256): ?string
+    {
+        if ($expectedSha256 === null) {
+            return null;
+        }
+
+        $trimmed = trim($expectedSha256);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (preg_match('/^([a-fA-F0-9]{64})(?:\s+\*?.*)?$/s', $trimmed, $matches) === 1) {
+            return strtolower($matches[1]);
+        }
+
+        return strtolower($trimmed);
+    }
+
+    /**
+     * @param  list<string>  $errors
+     * @param  array<string, mixed>|null  $manifest
+     * @return array{
+     *     valid: bool,
+     *     filename: string,
+     *     archive_sha256: string|null,
+     *     expected_sha256: string|null,
+     *     sha256_matched: bool|null,
+     *     signature_valid: bool,
+     *     checked_files: int,
+     *     encrypted: bool,
+     *     encryption_algorithm: string,
+     *     errors: list<string>,
+     *     manifest: array<string, mixed>|null
+     * }
+     */
+    private function buildVerificationReport(
+        bool $valid,
+        string $filename,
+        ?string $archiveSha256,
+        ?string $expectedSha256,
+        ?bool $sha256Matched,
+        bool $signatureValid,
+        int $checkedFiles,
+        bool $encrypted,
+        string $encryptionAlgorithm,
+        array $errors,
+        ?array $manifest,
+    ): array {
+        return [
+            'valid' => $valid,
+            'filename' => $filename,
+            'archive_sha256' => $archiveSha256,
+            'expected_sha256' => $expectedSha256,
+            'sha256_matched' => $sha256Matched,
+            'signature_valid' => $signatureValid,
+            'checked_files' => $checkedFiles,
+            'encrypted' => $encrypted,
+            'encryption_algorithm' => $encryptionAlgorithm,
+            'errors' => $errors,
+            'manifest' => $manifest,
+        ];
     }
 
     /**

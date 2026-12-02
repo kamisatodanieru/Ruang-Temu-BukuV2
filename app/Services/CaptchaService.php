@@ -19,9 +19,15 @@ class CaptchaService
     ];
 
     /**
-     * Alfabet bebas karakter ambigu (tanpa 0/O/1/I/l).
+     * Pool karakter bebas karakter ambigu (tanpa 0/O/1/I/l/c/k/o/p/s/u/v/w/x/y/z/g/q/i).
      */
-    private const ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    private const DIGITS = '23456789';
+
+    private const UPPERCASE = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+    private const LOWERCASE = 'abdefhmnrt';
+
+    private const ALPHABET = self::DIGITS.self::UPPERCASE.self::LOWERCASE;
 
     private const IMAGE_WIDTH = 200;
 
@@ -65,6 +71,16 @@ class CaptchaService
         'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
         'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
         'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
+        'a' => [0b00000, 0b01110, 0b00001, 0b01111, 0b10001, 0b10001, 0b01111],
+        'b' => [0b10000, 0b10000, 0b10110, 0b11001, 0b10001, 0b10001, 0b11110],
+        'd' => [0b00001, 0b00001, 0b01101, 0b10011, 0b10001, 0b10001, 0b01111],
+        'e' => [0b00000, 0b01110, 0b10001, 0b11111, 0b10000, 0b10001, 0b01110],
+        'f' => [0b00110, 0b01001, 0b01000, 0b11110, 0b01000, 0b01000, 0b01000],
+        'h' => [0b10000, 0b10000, 0b10110, 0b11001, 0b10001, 0b10001, 0b10001],
+        'm' => [0b00000, 0b00000, 0b11010, 0b10101, 0b10101, 0b10001, 0b10001],
+        'n' => [0b00000, 0b00000, 0b10110, 0b11001, 0b10001, 0b10001, 0b10001],
+        'r' => [0b00000, 0b00000, 0b10110, 0b11001, 0b10000, 0b10000, 0b10000],
+        't' => [0b01000, 0b01000, 0b11110, 0b01000, 0b01000, 0b01001, 0b00110],
     ];
 
     /**
@@ -77,12 +93,25 @@ class CaptchaService
         }
 
         $length = max(4, min(10, (int) config('captcha.length', 6)));
-        $maxIndex = strlen(self::ALPHABET) - 1;
-        $code = '';
 
-        for ($i = 0; $i < $length; $i++) {
-            $code .= self::ALPHABET[random_int(0, $maxIndex)];
+        // Pastikan setiap kode memuat minimal 1 angka, 1 huruf besar, dan 1 huruf kecil
+        $chars = [
+            self::DIGITS[random_int(0, strlen(self::DIGITS) - 1)],
+            self::UPPERCASE[random_int(0, strlen(self::UPPERCASE) - 1)],
+            self::LOWERCASE[random_int(0, strlen(self::LOWERCASE) - 1)],
+        ];
+
+        $maxIndex = strlen(self::ALPHABET) - 1;
+        for ($i = count($chars); $i < $length; $i++) {
+            $chars[] = self::ALPHABET[random_int(0, $maxIndex)];
         }
+
+        for ($i = count($chars) - 1; $i > 0; $i--) {
+            $j = random_int(0, $i);
+            [$chars[$i], $chars[$j]] = [$chars[$j], $chars[$i]];
+        }
+
+        $code = implode('', $chars);
 
         $ttlSeconds = max(30, (int) config('captcha.ttl_seconds', 300));
 
@@ -117,7 +146,7 @@ class CaptchaService
             return false;
         }
 
-        $normalized = strtoupper(preg_replace('/\s+/', '', (string) $input) ?? '');
+        $normalized = preg_replace('/\s+/', '', (string) $input) ?? '';
         if ($normalized === '') {
             return false;
         }
@@ -185,7 +214,7 @@ class CaptchaService
         }
 
         // Render karakter kode dengan ukuran, posisi vertikal, dan kemiringan bervariasi
-        $chars = str_split(strtoupper($code));
+        $chars = str_split($code);
         $charCount = max(1, count($chars));
         $slotWidth = (int) floor(($width - 20) / $charCount);
         $inkPalette = [
@@ -243,7 +272,7 @@ class CaptchaService
 
     private function hashCode(string $code): string
     {
-        return hash_hmac('sha256', strtoupper($code), (string) config('app.key', 'rtb-captcha-fallback'));
+        return hash_hmac('sha256', $code, (string) config('app.key', 'rtb-captcha-fallback'));
     }
 
     /**

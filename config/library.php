@@ -35,6 +35,27 @@ return [
         'max_backups' => (int) env('BACKUP_MAX_FILES', 10),
         'archive_password' => env('BACKUP_ARCHIVE_PASSWORD'),
         'require_encryption' => (bool) env('BACKUP_REQUIRE_ENCRYPTION', env('APP_ENV') === 'production'),
+        'schedule_disk' => env('BACKUP_SCHEDULE_DISK', 'local'),
+        'schedule' => [
+            'auto_prune' => true,
+            'db' => [
+                'enabled' => true,
+                'frequency' => 'daily',
+                'time' => '02:00',
+                'day_of_week' => 0,
+            ],
+            'full' => [
+                'enabled' => true,
+                'frequency' => 'weekly',
+                'time' => '03:00',
+                'day_of_week' => 0,
+                'day_of_month' => 1,
+            ],
+            'verify' => [
+                'enabled' => true,
+                'time' => '02:30',
+            ],
+        ],
         'core_tables' => [
             'migrations',
             'roles',
