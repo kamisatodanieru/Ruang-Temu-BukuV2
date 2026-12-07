@@ -166,6 +166,7 @@ class ReportController extends Controller
                 'borrowed_at',
                 'due_at',
                 'returned_at',
+                'expired_at',
                 'status',
                 'rejection_reason',
             ])

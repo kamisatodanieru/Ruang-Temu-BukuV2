@@ -38,6 +38,7 @@ class LoanController extends Controller
                 'returned_at',
                 'rejected_at',
                 'cancelled_at',
+                'expired_at',
                 'status',
                 'rejection_reason',
             ])

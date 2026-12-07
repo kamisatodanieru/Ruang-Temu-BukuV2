@@ -136,11 +136,12 @@ class DashboardController extends Controller
             ->get();
 
         $recentHistory = $user->loans()
-            ->select(['id', 'member_id', 'book_id', 'requested_at', 'returned_at', 'rejected_at', 'cancelled_at', 'status', 'rejection_reason'])
+            ->select(['id', 'member_id', 'book_id', 'requested_at', 'returned_at', 'rejected_at', 'cancelled_at', 'expired_at', 'status', 'rejection_reason'])
             ->whereIn('status', [
                 LoanStatus::Returned->value,
                 LoanStatus::Rejected->value,
                 LoanStatus::Cancelled->value,
+                LoanStatus::Expired->value,
             ])
             ->with('book:id,title,author')
             ->latest('id')

@@ -10,6 +10,7 @@ enum LoanStatus: string
     case Returned = 'returned';
     case Rejected = 'rejected';
     case Cancelled = 'cancelled';
+    case Expired = 'expired';
 
     public function label(): string
     {
@@ -20,6 +21,7 @@ enum LoanStatus: string
             self::Returned => 'Dikembalikan',
             self::Rejected => 'Ditolak',
             self::Cancelled => 'Dibatalkan',
+            self::Expired => 'Kedaluwarsa',
         };
     }
 }

@@ -2,13 +2,13 @@
     <div class="space-y-6">
         <!-- Ringkasan Kuota & Status -->
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div style="--stagger: 1" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5">
+            <div class="rtb-reveal rtb-stagger-1 rtb-card rtb-card-hover rounded-2xl p-5">
                 <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Kuota Aktif</p>
                 <p class="mt-2 font-mono text-2xl font-bold text-slate-900">{{ $activeCount }} / {{ $maxActiveLoans }}</p>
                 <p class="mt-1 text-xs text-slate-500">Termasuk yang menunggu persetujuan</p>
             </div>
 
-            <div style="--stagger: 2" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5">
+            <div class="rtb-reveal rtb-stagger-2 rtb-card rtb-card-hover rounded-2xl p-5">
                 <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Terlambat</p>
                 <p class="mt-2 font-mono text-2xl font-bold {{ $overdueCount > 0 ? 'text-rose-600' : 'text-emerald-600' }}">
                     {{ $overdueCount }} buku
@@ -18,7 +18,7 @@
                 </p>
             </div>
 
-            <div style="--stagger: 3" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex flex-col justify-between">
+            <div class="rtb-reveal rtb-stagger-3 rtb-card rtb-card-hover rounded-2xl p-5 flex flex-col justify-between">
                 <div>
                     <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Pinjam Buku</p>
                     <p class="mt-1 text-xs text-slate-600">Cari buku lain di katalog.</p>
@@ -77,7 +77,16 @@
                                     <div class="text-xs text-slate-500">{{ $loan->book?->author }}</div>
                                 </td>
                                 <td class="px-5 py-4 font-mono text-xs text-slate-600 whitespace-nowrap">
-                                    {{ $loan->requested_at?->format('d M Y H:i') }}
+                                    <div>{{ $loan->requested_at?->format('d M Y H:i') }}</div>
+                                    @if ($loan->status === \App\Enums\LoanStatus::Pending && $loan->pendingExpiresAt())
+                                        <div class="text-[11px] {{ $loan->isPendingExpired() ? 'text-rose-600 font-semibold' : 'text-amber-700' }}">
+                                            Batas ambil: {{ $loan->pendingExpiresAt()->format('d M Y H:i') }}
+                                        </div>
+                                    @elseif ($loan->status === \App\Enums\LoanStatus::Expired && $loan->expired_at)
+                                        <div class="text-[11px] text-slate-500">
+                                            Kedaluwarsa: {{ $loan->expired_at->format('d M Y H:i') }}
+                                        </div>
+                                    @endif
                                 </td>
                                 <td class="px-5 py-4 font-mono text-xs whitespace-nowrap">
                                     @if ($loan->due_at)
@@ -117,6 +126,10 @@
                                     @elseif ($loan->status === \App\Enums\LoanStatus::Rejected)
                                         <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
                                             Ditolak
+                                        </span>
+                                    @elseif ($loan->status === \App\Enums\LoanStatus::Expired)
+                                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-300">
+                                            Kedaluwarsa
                                         </span>
                                     @else
                                         <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">

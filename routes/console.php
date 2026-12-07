@@ -13,3 +13,10 @@ Artisan::command('inspire', function () {
 app(BackupScheduleService::class)->registerSchedule(
     app(ConsoleSchedule::class)
 );
+
+// Auto-Expire Permintaan Peminjaman Pending yang Melewati Batas Waktu Pengambilan
+app(ConsoleSchedule::class)
+    ->command('app:expire-pending-loans')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping()
+    ->name('library-expire-pending-loans');

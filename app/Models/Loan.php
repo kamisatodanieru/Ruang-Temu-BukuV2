@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Support\Carbon;
 
 class Loan extends Model
 {
@@ -31,6 +32,7 @@ class Loan extends Model
             'returned_at' => 'datetime',
             'rejected_at' => 'datetime',
             'cancelled_at' => 'datetime',
+            'expired_at' => 'datetime',
             'status' => LoanStatus::class,
         ];
     }
@@ -63,6 +65,28 @@ class Loan extends Model
     public function fine(): HasOne
     {
         return $this->hasOne(Fine::class);
+    }
+
+    public function pendingExpiresAt(): ?Carbon
+    {
+        if ($this->requested_at === null) {
+            return null;
+        }
+
+        $expireHours = max(1, (int) config('library.pending_expire_hours', 24));
+
+        return $this->requested_at->copy()->addHours($expireHours);
+    }
+
+    public function isPendingExpired(): bool
+    {
+        if ($this->status !== LoanStatus::Pending) {
+            return false;
+        }
+
+        $expiresAt = $this->pendingExpiresAt();
+
+        return $expiresAt !== null && now()->greaterThanOrEqualTo($expiresAt);
     }
 
     /**

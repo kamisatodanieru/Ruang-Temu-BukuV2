@@ -111,7 +111,9 @@ class LoanService
      */
     public function approveLoan(Loan $loan, User $actor, ?Request $request = null): Loan
     {
-        return DB::transaction(function () use ($loan, $actor, $request): Loan {
+        $expiredInApproval = false;
+
+        $approvedLoan = DB::transaction(function () use ($loan, $actor, $request, &$expiredInApproval): ?Loan {
             // 1. Kunci baris Loan
             $lockedLoan = Loan::query()->whereKey($loan->id)->lockForUpdate()->firstOrFail();
 
@@ -119,6 +121,14 @@ class LoanService
                 throw ValidationException::withMessages([
                     'loan' => 'Permintaan peminjaman ini sudah diproses dan tidak lagi berstatus menunggu persetujuan.',
                 ]);
+            }
+
+            // 1b. Guard fallback: jika batas waktu pengambilan pending telah lewat sebelum scheduler berjalan
+            if ($lockedLoan->isPendingExpired()) {
+                $this->markLockedPendingLoanAsExpired($lockedLoan, $request);
+                $expiredInApproval = true;
+
+                return null;
             }
 
             // 2. Kunci baris User (member) dan Book dengan urutan konsisten
@@ -207,6 +217,74 @@ class LoanService
 
             return $lockedLoan;
         });
+
+        if ($expiredInApproval || $approvedLoan === null) {
+            throw ValidationException::withMessages([
+                'loan' => 'Permintaan peminjaman telah melewati batas waktu pengambilan dan otomatis ditandai kedaluwarsa.',
+            ]);
+        }
+
+        return $approvedLoan;
+    }
+
+    /**
+     * Tandai seluruh permintaan Pending yang melewati batas waktu pengambilan sebagai Expired.
+     * Setiap baris dikunci ulang di dalam DB::transaction() untuk mencegah race condition dengan approval/cancel.
+     */
+    public function expirePendingLoans(): int
+    {
+        $expireHours = max(1, (int) config('library.pending_expire_hours', 24));
+        $cutoff = now()->subHours($expireHours);
+        $expiredCount = 0;
+
+        Loan::query()
+            ->where('status', LoanStatus::Pending->value)
+            ->where('requested_at', '<=', $cutoff)
+            ->orderBy('id')
+            ->chunkById(100, function ($candidates) use (&$expiredCount): void {
+                foreach ($candidates as $candidate) {
+                    $wasExpired = DB::transaction(function () use ($candidate): bool {
+                        $lockedLoan = Loan::query()
+                            ->whereKey($candidate->id)
+                            ->lockForUpdate()
+                            ->first();
+
+                        if ($lockedLoan === null || ! $lockedLoan->isPendingExpired()) {
+                            return false;
+                        }
+
+                        $this->markLockedPendingLoanAsExpired($lockedLoan);
+
+                        return true;
+                    });
+
+                    if ($wasExpired) {
+                        $expiredCount++;
+                    }
+                }
+            });
+
+        return $expiredCount;
+    }
+
+    /**
+     * Ubah baris Loan Pending yang sudah dikunci menjadi Expired secara atomik tanpa menyentuh stok buku.
+     */
+    private function markLockedPendingLoanAsExpired(Loan $lockedLoan, ?Request $request = null): void
+    {
+        $expireHours = max(1, (int) config('library.pending_expire_hours', 24));
+
+        $lockedLoan->status = LoanStatus::Expired;
+        $lockedLoan->expired_at = now();
+        $lockedLoan->save();
+
+        ActivityLogger::record(
+            action: 'loan.expired',
+            description: "Permintaan peminjaman #{$lockedLoan->id} kedaluwarsa otomatis setelah melewati batas waktu {$expireHours} jam tanpa persetujuan.",
+            subject: $lockedLoan,
+            actor: null,
+            request: $request,
+        );
     }
 
     /**

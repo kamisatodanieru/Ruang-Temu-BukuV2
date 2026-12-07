@@ -67,4 +67,15 @@ class LoanFactory extends Factory
             'status' => LoanStatus::Returned,
         ]);
     }
+
+    public function expired(): static
+    {
+        $expireHours = max(1, (int) config('library.pending_expire_hours', 24));
+
+        return $this->state(fn (array $attributes) => [
+            'requested_at' => now()->subHours($expireHours + 2),
+            'expired_at' => now()->subHours(2),
+            'status' => LoanStatus::Expired,
+        ]);
+    }
 }

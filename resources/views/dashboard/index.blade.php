@@ -29,7 +29,7 @@
              ============================================================== --}}
         @if ($user->isAdmin())
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                <div style="--stagger: 1" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+                <div class="rtb-reveal rtb-stagger-1 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                     <div>
                         <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Judul Buku</p>
                         <p class="mt-2 font-mono text-3xl font-bold text-slate-900">{{ $stats['total_books'] }}</p>
@@ -40,7 +40,7 @@
                     </span>
                 </div>
 
-                <div style="--stagger: 2" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+                <div class="rtb-reveal rtb-stagger-2 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                     <div>
                         <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Stok Tersedia</p>
                         <p class="mt-2 font-mono text-3xl font-bold text-indigo-600">
@@ -53,7 +53,7 @@
                     </span>
                 </div>
 
-                <div style="--stagger: 3" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+                <div class="rtb-reveal rtb-stagger-3 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                     <div>
                         <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Anggota Aktif</p>
                         <p class="mt-2 font-mono text-3xl font-bold text-emerald-600">{{ $stats['active_members'] }}</p>
@@ -64,7 +64,7 @@
                     </span>
                 </div>
 
-                <div style="--stagger: 4" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+                <div class="rtb-reveal rtb-stagger-4 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                     <div>
                         <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Menunggu Persetujuan</p>
                         <p class="mt-2 font-mono text-3xl font-bold text-amber-600">{{ $stats['pending_loans'] }}</p>
@@ -75,7 +75,7 @@
                     </span>
                 </div>
 
-                <div style="--stagger: 5" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+                <div class="rtb-reveal rtb-stagger-5 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                     <div>
                         <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Sedang Dipinjam</p>
                         <p class="mt-2 font-mono text-3xl font-bold text-indigo-600">{{ $stats['borrowed_loans'] }}</p>
@@ -86,7 +86,7 @@
                     </span>
                 </div>
 
-                <div style="--stagger: 6" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+                <div class="rtb-reveal rtb-stagger-6 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                     <div>
                         <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Terlambat</p>
                         <p class="mt-2 font-mono text-3xl font-bold {{ $stats['overdue_loans'] > 0 ? 'text-rose-600' : 'text-slate-900' }}">{{ $stats['overdue_loans'] }}</p>
@@ -100,7 +100,7 @@
 
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <!-- Transaksi Terbaru -->
-                <div style="--stagger: 7" class="rtb-reveal rtb-card rounded-2xl overflow-hidden">
+                <div class="rtb-reveal rtb-stagger-7 rtb-card rounded-2xl overflow-hidden">
                     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                         <h3 class="font-serif text-base font-semibold text-slate-900">Transaksi Peminjaman Terbaru</h3>
                         <a href="{{ route('staff.loans.index') }}" class="text-xs font-semibold text-indigo-600 hover:text-indigo-500">
@@ -132,7 +132,7 @@
                 </div>
 
                 <!-- Aktivitas Terbaru -->
-                <div style="--stagger: 8" class="rtb-reveal rtb-card rounded-2xl overflow-hidden">
+                <div class="rtb-reveal rtb-stagger-8 rtb-card rounded-2xl overflow-hidden">
                     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                         <h3 class="font-serif text-base font-semibold text-slate-900">Aktivitas Sistem Terbaru</h3>
                         <a href="{{ route('admin.audit-logs.index') }}" class="text-xs font-semibold text-indigo-600 hover:text-indigo-500">
@@ -175,7 +175,7 @@
              ============================================================== --}}
         @if ($user->isPetugas())
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div style="--stagger: 1" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+                <div class="rtb-reveal rtb-stagger-1 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                     <div>
                         <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Menunggu Persetujuan</p>
                         <p class="mt-2 font-mono text-3xl font-bold text-amber-600">{{ $stats['pending_loans'] }}</p>
@@ -184,7 +184,7 @@
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
                     </span>
                 </div>
-                <div style="--stagger: 2" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+                <div class="rtb-reveal rtb-stagger-2 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                     <div>
                         <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Sedang Dipinjam</p>
                         <p class="mt-2 font-mono text-3xl font-bold text-indigo-600">{{ $stats['borrowed_loans'] }}</p>
@@ -193,7 +193,7 @@
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M17.593 3.322c1.1.128 1.907 1.077 1.907 2.185V21L12 17.25 4.5 21V5.507c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0111.186 0z" /></svg>
                     </span>
                 </div>
-                <div style="--stagger: 3" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+                <div class="rtb-reveal rtb-stagger-3 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                     <div>
                         <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Terlambat</p>
                         <p class="mt-2 font-mono text-3xl font-bold {{ $stats['overdue_loans'] > 0 ? 'text-rose-600' : 'text-emerald-600' }}">{{ $stats['overdue_loans'] }}</p>
@@ -206,7 +206,7 @@
 
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <!-- Antrean Persetujuan -->
-                <div style="--stagger: 4" class="rtb-reveal rtb-card rounded-2xl overflow-hidden">
+                <div class="rtb-reveal rtb-stagger-4 rtb-card rounded-2xl overflow-hidden">
                     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                         <h3 class="font-serif text-base font-semibold text-slate-900">Permintaan Menunggu Persetujuan</h3>
                         <a href="{{ route('staff.loans.index', ['status' => 'pending']) }}" class="text-xs font-semibold text-indigo-600 hover:text-indigo-500">
@@ -243,7 +243,7 @@
                 </div>
 
                 <!-- Antrean Pengembalian -->
-                <div style="--stagger: 5" class="rtb-reveal rtb-card rounded-2xl overflow-hidden">
+                <div class="rtb-reveal rtb-stagger-5 rtb-card rounded-2xl overflow-hidden">
                     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                         <h3 class="font-serif text-base font-semibold text-slate-900">Pengembalian Perlu Dikonfirmasi</h3>
                         <a href="{{ route('staff.loans.index', ['status' => 'return_pending']) }}" class="text-xs font-semibold text-indigo-600 hover:text-indigo-500">
@@ -288,7 +288,7 @@
              ============================================================== --}}
         @if ($user->isAnggota())
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div style="--stagger: 1" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+                <div class="rtb-reveal rtb-stagger-1 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                     <div>
                         <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Menunggu Persetujuan</p>
                         <p class="mt-2 font-mono text-3xl font-bold text-amber-600">{{ $stats['pending_count'] }}</p>
@@ -297,7 +297,7 @@
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
                     </span>
                 </div>
-                <div style="--stagger: 2" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+                <div class="rtb-reveal rtb-stagger-2 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                     <div>
                         <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Sedang Dipinjam</p>
                         <p class="mt-2 font-mono text-3xl font-bold text-indigo-600">{{ $stats['borrowed_count'] }}</p>
@@ -306,7 +306,7 @@
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M17.593 3.322c1.1.128 1.907 1.077 1.907 2.185V21L12 17.25 4.5 21V5.507c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0111.186 0z" /></svg>
                     </span>
                 </div>
-                <div style="--stagger: 3" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+                <div class="rtb-reveal rtb-stagger-3 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                     <div>
                         <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Terlambat</p>
                         <p class="mt-2 font-mono text-3xl font-bold {{ $stats['overdue_count'] > 0 ? 'text-rose-600' : 'text-emerald-600' }}">{{ $stats['overdue_count'] }}</p>
@@ -318,7 +318,7 @@
             </div>
 
             <!-- Daftar Buku Aktif -->
-            <div style="--stagger: 4" class="rtb-reveal rtb-card rounded-2xl overflow-hidden">
+            <div class="rtb-reveal rtb-stagger-4 rtb-card rounded-2xl overflow-hidden">
                 <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                     <div class="flex items-center gap-2.5">
                         <h3 class="font-serif text-base font-semibold text-slate-900">Buku Aktif Saya</h3>
@@ -335,11 +335,11 @@
                         <div class="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50/60 transition">
                             <div class="flex items-start gap-4">
                                 @if ($loan->book?->coverUrl())
-                                    <div class="book-cover-frame w-14 h-20 rounded-lg overflow-hidden shrink-0" style="width: 3.5rem; height: 5rem;">
+                                    <div class="book-cover-frame w-14 h-20 rounded-lg overflow-hidden shrink-0">
                                         <img src="{{ $loan->book->coverUrl() }}" alt="Sampul {{ $loan->book->title }}" class="w-full h-full object-cover">
                                     </div>
                                 @else
-                                    <div class="book-cover-frame w-14 h-20 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-[11px] font-serif italic text-slate-400 overflow-hidden shrink-0" style="width: 3.5rem; height: 5rem;">
+                                    <div class="book-cover-frame w-14 h-20 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-[11px] font-serif italic text-slate-400 overflow-hidden shrink-0">
                                         Buku
                                     </div>
                                 @endif
@@ -351,6 +351,11 @@
                                             <span>Dipinjam: {{ $loan->borrowed_at->format('d M Y') }}</span>
                                         @else
                                             <span>Diajukan: {{ $loan->requested_at?->format('d M Y') }}</span>
+                                            @if ($loan->status === \App\Enums\LoanStatus::Pending && $loan->pendingExpiresAt())
+                                                <span class="{{ $loan->isPendingExpired() ? 'font-bold text-rose-600' : 'text-amber-700' }}">
+                                                    Batas Ambil: {{ $loan->pendingExpiresAt()->format('d M Y H:i') }}
+                                                </span>
+                                            @endif
                                         @endif
 
                                         @if ($loan->due_at)
@@ -396,7 +401,7 @@
             </div>
 
             <!-- Riwayat Peminjaman Terbaru -->
-            <div style="--stagger: 5" class="rtb-reveal rtb-card rounded-2xl overflow-hidden">
+            <div class="rtb-reveal rtb-stagger-5 rtb-card rounded-2xl overflow-hidden">
                 <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                     <h3 class="font-serif text-base font-semibold text-slate-900">Riwayat Peminjaman Terbaru</h3>
                     <a href="{{ route('member.loans.index') }}" class="text-xs font-semibold text-indigo-600 hover:text-indigo-500">
@@ -413,6 +418,8 @@
                                     <span class="font-mono">
                                         @if ($item->returned_at)
                                             Dikembalikan {{ $item->returned_at->format('d M Y') }}
+                                        @elseif ($item->expired_at)
+                                            Kedaluwarsa {{ $item->expired_at->format('d M Y') }}
                                         @else
                                             Diajukan {{ $item->requested_at?->format('d M Y') }}
                                         @endif

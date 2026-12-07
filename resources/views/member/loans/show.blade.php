@@ -56,7 +56,32 @@
                         <dd class="mt-1 font-mono text-xs font-medium text-slate-900">{{ $loan->return_requested_at->format('d M Y H:i') }}</dd>
                     </div>
                 @endif
+
+                @if ($loan->status === \App\Enums\LoanStatus::Pending && $loan->pendingExpiresAt())
+                    <div>
+                        <dt class="text-xs font-medium text-slate-500">Batas Waktu Pengambilan</dt>
+                        <dd class="mt-1 font-mono text-xs font-medium {{ $loan->isPendingExpired() ? 'text-rose-600 font-bold' : 'text-amber-700' }}">
+                            {{ $loan->pendingExpiresAt()->format('d M Y H:i') }}
+                        </dd>
+                    </div>
+                @endif
+
+                @if ($loan->expired_at)
+                    <div>
+                        <dt class="text-xs font-medium text-slate-500">Waktu Kedaluwarsa</dt>
+                        <dd class="mt-1 font-mono text-xs font-medium text-slate-900">{{ $loan->expired_at->format('d M Y H:i') }}</dd>
+                    </div>
+                @endif
             </dl>
+
+            @if ($loan->status === \App\Enums\LoanStatus::Expired)
+                <div class="rounded-xl bg-slate-100 border border-slate-300 p-4 text-sm text-slate-700">
+                    <p class="font-semibold">Permintaan Kedaluwarsa Otomatis</p>
+                    <p class="mt-1">
+                        Permintaan ini berakhir otomatis pada <span class="font-mono font-medium">{{ $loan->expired_at?->format('d M Y H:i') ?? '-' }}</span> karena melewati batas waktu pengambilan ({{ (int) config('library.pending_expire_hours', 24) }} jam) tanpa persetujuan petugas. Anda dapat mengajukan ulang dari katalog buku.
+                    </p>
+                </div>
+            @endif
 
             @if ($loan->status === \App\Enums\LoanStatus::Rejected && $loan->rejection_reason)
                 <div class="rounded-xl bg-rose-50 border border-rose-200 p-4 text-sm text-rose-800">

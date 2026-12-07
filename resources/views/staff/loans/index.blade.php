@@ -2,15 +2,15 @@
     <div class="space-y-6">
         <!-- Ringkasan Antrean -->
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div style="--stagger: 1" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5">
+            <div class="rtb-reveal rtb-stagger-1 rtb-card rtb-card-hover rounded-2xl p-5">
                 <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Menunggu Persetujuan</p>
                 <p class="mt-2 font-mono text-2xl font-bold text-amber-600">{{ $pendingCount }} permintaan</p>
             </div>
-            <div style="--stagger: 2" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5">
+            <div class="rtb-reveal rtb-stagger-2 rtb-card rtb-card-hover rounded-2xl p-5">
                 <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Menunggu Pengembalian</p>
                 <p class="mt-2 font-mono text-2xl font-bold text-emerald-600">{{ $returnPendingCount ?? 0 }} transaksi</p>
             </div>
-            <div style="--stagger: 3" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5">
+            <div class="rtb-reveal rtb-stagger-3 rtb-card rtb-card-hover rounded-2xl p-5">
                 <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Sedang Dipinjam</p>
                 <p class="mt-2 font-mono text-2xl font-bold text-indigo-600">{{ $borrowedCount }} transaksi</p>
             </div>
@@ -77,6 +77,15 @@
                                 </td>
                                 <td class="px-5 py-4 whitespace-nowrap font-mono text-xs text-slate-600">
                                     <div>Diajukan: {{ $loan->requested_at?->format('d M Y H:i') }}</div>
+                                    @if ($loan->status === \App\Enums\LoanStatus::Pending && $loan->pendingExpiresAt())
+                                        <div class="{{ $loan->isPendingExpired() ? 'font-bold text-rose-600' : 'text-amber-700' }}">
+                                            Batas: {{ $loan->pendingExpiresAt()->format('d M Y H:i') }}
+                                        </div>
+                                    @elseif ($loan->status === \App\Enums\LoanStatus::Expired && $loan->expired_at)
+                                        <div class="text-slate-500">
+                                            Kedaluwarsa: {{ $loan->expired_at->format('d M Y H:i') }}
+                                        </div>
+                                    @endif
                                     @if ($loan->due_at)
                                         <div class="{{ $loan->isOverdue() ? 'font-bold text-rose-600' : 'text-slate-600' }}">
                                             Tempo: {{ $loan->due_at->format('d M Y H:i') }}
@@ -94,6 +103,10 @@
                                         </span>
                                     @elseif ($loan->status === \App\Enums\LoanStatus::Borrowed)
                                         <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                            {{ $loan->status->label() }}
+                                        </span>
+                                    @elseif ($loan->status === \App\Enums\LoanStatus::Expired)
+                                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-300">
                                             {{ $loan->status->label() }}
                                         </span>
                                     @else

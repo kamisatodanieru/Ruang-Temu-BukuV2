@@ -4,6 +4,7 @@ namespace Tests\Feature\Loan;
 
 use App\Enums\LoanStatus;
 use App\Enums\UserStatus;
+use App\Models\ActivityLog;
 use App\Models\Book;
 use App\Models\Loan;
 use App\Models\User;
@@ -274,5 +275,151 @@ class LoanWorkflowTest extends TestCase
             'action' => 'loan.rejected',
             'subject_id' => $loan->id,
         ]);
+    }
+
+    public function test_pending_loans_past_deadline_are_expired_by_command_without_changing_stock_and_freeing_quota(): void
+    {
+        config(['library.pending_expire_hours' => 24]);
+
+        $member = User::factory()->anggota()->create();
+        $staleBook = Book::factory()->create(['total_stock' => 2, 'available_stock' => 2]);
+        $freshBook = Book::factory()->create(['total_stock' => 2, 'available_stock' => 2]);
+        $borrowedBook = Book::factory()->create(['total_stock' => 2, 'available_stock' => 1]);
+
+        $stalePending = Loan::factory()->create([
+            'member_id' => $member->id,
+            'book_id' => $staleBook->id,
+            'requested_at' => now()->subHours(25),
+            'status' => LoanStatus::Pending,
+        ]);
+
+        $freshPending = Loan::factory()->create([
+            'member_id' => $member->id,
+            'book_id' => $freshBook->id,
+            'requested_at' => now()->subHours(4),
+            'status' => LoanStatus::Pending,
+        ]);
+
+        $borrowedLoan = Loan::factory()->borrowed()->create([
+            'member_id' => $member->id,
+            'book_id' => $borrowedBook->id,
+            'requested_at' => now()->subHours(48),
+        ]);
+
+        $this->artisan('app:expire-pending-loans')
+            ->assertExitCode(0);
+
+        $stalePending->refresh();
+        $this->assertSame(LoanStatus::Expired, $stalePending->status);
+        $this->assertNotNull($stalePending->expired_at);
+        $this->assertSame(2, $staleBook->fresh()->available_stock);
+
+        $this->assertSame(LoanStatus::Pending, $freshPending->fresh()->status);
+        $this->assertSame(LoanStatus::Borrowed, $borrowedLoan->fresh()->status);
+
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => null,
+            'action' => 'loan.expired',
+            'subject_id' => $stalePending->id,
+        ]);
+
+        // Eksekusi ulang bersifat idempotent
+        $this->artisan('app:expire-pending-loans')
+            ->assertExitCode(0);
+
+        $this->assertSame(1, ActivityLog::query()
+            ->where('action', 'loan.expired')
+            ->where('subject_id', $stalePending->id)
+            ->count());
+
+        // Anggota dapat mengajukan kembali buku yang sama setelah request lama kedaluwarsa
+        $reRequest = $this->actingAs($member)->post(route('member.loans.store'), [
+            'book_id' => $staleBook->id,
+        ]);
+        $reRequest->assertRedirect();
+        $this->assertSame(1, Loan::query()
+            ->where('member_id', $member->id)
+            ->where('book_id', $staleBook->id)
+            ->where('status', LoanStatus::Pending->value)
+            ->count());
+    }
+
+    public function test_approving_expired_pending_loan_is_rejected_and_marks_it_expired(): void
+    {
+        config(['library.pending_expire_hours' => 24]);
+
+        $petugas = User::factory()->petugas()->create();
+        $member = User::factory()->anggota()->create();
+        $book = Book::factory()->create(['total_stock' => 2, 'available_stock' => 2]);
+
+        $expiredCandidate = Loan::factory()->create([
+            'member_id' => $member->id,
+            'book_id' => $book->id,
+            'requested_at' => now()->subHours(25),
+            'status' => LoanStatus::Pending,
+        ]);
+
+        $response = $this->actingAs($petugas)
+            ->from(route('staff.loans.show', $expiredCandidate))
+            ->patch(route('staff.loans.approve', $expiredCandidate));
+
+        $response->assertSessionHasErrors('loan');
+
+        $expiredCandidate->refresh();
+        $this->assertSame(LoanStatus::Expired, $expiredCandidate->status);
+        $this->assertNotNull($expiredCandidate->expired_at);
+        $this->assertNull($expiredCandidate->approved_by);
+        $this->assertSame(2, $book->fresh()->available_stock);
+
+        $this->assertDatabaseHas('activity_logs', [
+            'action' => 'loan.expired',
+            'subject_id' => $expiredCandidate->id,
+        ]);
+    }
+
+    public function test_expired_loan_cannot_be_mutated_and_renders_in_member_and_staff_views(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $petugas = User::factory()->petugas()->create();
+        $member = User::factory()->anggota()->create();
+        $book = Book::factory()->create(['total_stock' => 1, 'available_stock' => 1]);
+
+        $expiredLoan = Loan::factory()->expired()->create([
+            'member_id' => $member->id,
+            'book_id' => $book->id,
+        ]);
+
+        // Tidak dapat dibatalkan, ditolak, maupun dikembalikan
+        $this->actingAs($member)->patch(route('member.loans.cancel', $expiredLoan))
+            ->assertSessionHasErrors('loan');
+        $this->actingAs($petugas)->patch(route('staff.loans.reject', $expiredLoan), [
+            'rejection_reason' => 'Sudah lewat batas waktu.',
+        ])->assertSessionHasErrors('loan');
+        $this->actingAs($petugas)->patch(route('staff.loans.return', $expiredLoan))
+            ->assertSessionHasErrors('loan');
+
+        $this->assertSame(LoanStatus::Expired, $expiredLoan->fresh()->status);
+
+        // Buku yang hanya memiliki transaksi expired tetap boleh di-soft-delete oleh Admin
+        $this->actingAs($admin)->delete(route('admin.books.destroy', $book))
+            ->assertRedirect(route('admin.books.index'));
+        $this->assertSoftDeleted('books', ['id' => $book->id]);
+
+        // Tampil dengan label Kedaluwarsa di dashboard, daftar, detail anggota & petugas, dan laporan admin
+        $this->actingAs($member)->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Kedaluwarsa');
+        $this->actingAs($member)->get(route('member.loans.index', ['status' => 'expired']))
+            ->assertOk()
+            ->assertSee('Kedaluwarsa');
+        $this->actingAs($member)->get(route('member.loans.show', $expiredLoan))
+            ->assertOk()
+            ->assertSee('Permintaan Kedaluwarsa Otomatis');
+        $this->actingAs($petugas)->get(route('staff.loans.show', $expiredLoan))
+            ->assertOk()
+            ->assertSee('Kedaluwarsa');
+        $this->actingAs($admin)->get(route('admin.reports.index', ['status' => 'expired']))
+            ->assertOk()
+            ->assertSee('Kedaluwarsa');
     }
 }
