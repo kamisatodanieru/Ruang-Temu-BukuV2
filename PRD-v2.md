@@ -21,7 +21,7 @@ Ruang Temu Buku adalah aplikasi perpustakaan berbasis web untuk mengelola katalo
 
 Sistem memiliki tiga role: Admin, Petugas, dan Anggota. Guest dapat melihat katalog, tetapi harus login sebagai Anggota untuk meminjam.
 
-MVP berfokus pada perpustakaan fisik disertai pengajuan pengembalian (`return_pending`), perhitungan denda keterlambatan kumulatif (`fines`), pembayaran denda online melalui Midtrans Snap (`payments`), serta pengerasan autentikasi dan alur email: verifikasi email dua tahap (disertai pembatalan pendaftaran akun yang belum terverifikasi), undangan akun administratif (dengan kode aktivasi out-of-band), reset password via OTP 6 digit, perubahan email tertunda dengan autentikasi ulang, dan notifikasi keamanan. Upload e-book, PDF/EPUB reader, reading progress, serta fitur pelunasan tunai loket/pembebasan denda (`waived`) oleh staf ditunda ke tahap berikutnya.
+MVP berfokus pada perpustakaan fisik disertai pengajuan pengembalian (`return_pending`), auto-expire permintaan `pending` (`expired`), perhitungan denda keterlambatan kumulatif (`fines`), pembayaran denda online melalui Midtrans Snap (`payments`), pelunasan tunai loket & pembebasan denda (`waived`) oleh staf, serta pengerasan autentikasi dan alur email (Catatan: implementasi fitur email bergantung pada ketersediaan penyedia SMTP pihak ketiga).
 
 ## 2. Tujuan Produk
 
@@ -208,7 +208,7 @@ Overdue bukan status yang disimpan di kolom `loans.status`. Transaksi dianggap o
 
 Sistem menghitung hari keterlambatan (`ceil(selisih_jam / 24)`) dikalikan tarif `config('library.fine_per_day')` (default Rp 1.000/hari). Anggota yang memiliki pinjaman overdue atau denda belum lunas (`unpaid` / `pending_payment`) tidak dapat mengajukan atau disetujui untuk peminjaman baru.
 
-Tagihan denda (`fines`) menyimpan `overdue_days` dan `total_amount` secara **kumulatif**, serta `paid_amount` untuk melacak pembayaran bertahap sehingga histori total denda tetap akurat. Pembayaran diproses melalui Midtrans Snap (panggilan HTTP berada di luar `DB::transaction()` dengan urutan lock kanonik `Fine -> Payment`, pembatalan order usang ke API Midtrans, serta verifikasi signature `SHA-512` pada webhook). Fitur pelunasan tunai di loket dan pembebasan denda (`waived`) oleh staf disimpan untuk tahap pengembangan berikutnya.
+Tagihan denda (`fines`) menyimpan `overdue_days` dan `total_amount` secara **kumulatif**, serta `paid_amount` untuk melacak pembayaran bertahap sehingga histori total denda tetap akurat. Pembayaran diproses melalui Midtrans Snap (panggilan HTTP berada di luar `DB::transaction()` dengan urutan lock kanonik `Fine -> Payment`, pembatalan order usang ke API Midtrans, serta verifikasi signature `SHA-512` pada webhook), dilengkapi pelunasan tunai di loket oleh Petugas/Admin dan pembebasan denda (`waived`) dengan alasan wajib khusus Admin.
 
 ### 4.8 Dashboard
 **Admin:** jumlah buku, total/stok tersedia, anggota aktif, request Pending, transaksi Borrowed, transaksi Overdue, aktivitas terbaru.
@@ -240,7 +240,7 @@ Catat aktivitas penting:
 - Pengajuan, konfirmasi, dan pembatalan permintaan perubahan email serta perubahan password profil.
 - Pengajuan request.
 - Approval/rejection.
-- Pembatalan request.
+- Pembatalan request dan auto-expire permintaan `pending` (`loan.expired`).
 - Konfirmasi pengembalian.
 
 Data minimal: aktor, action, jenis/ID objek, metadata terbatas, IP jika tersedia, user-agent terbatas, timestamp. Audit log hanya dapat dibaca role berwenang dan tidak dapat diubah pengguna biasa. Jangan mencatat password, kode aktivasi out-of-band, OTP, token undangan, token perubahan email, reset token, session ID, atau rahasia.
@@ -255,6 +255,7 @@ Simpan konfigurasi terpusat:
 return [
     'max_active_loans' => 3,
     'loan_duration_days' => 7,
+    'pending_expire_hours' => 24,
 ];
 ```
 
@@ -273,7 +274,7 @@ Sebelum membuat request, periksa transaksi `borrowed` dengan `due_at < now()` da
 - Pending tidak mengurangi stok.
 - Anggota dapat membatalkan Pending miliknya.
 - Approval selalu memeriksa ulang stok, status akun, kuota, overdue, dan status buku.
-- Auto-expire tidak termasuk MVP.
+- Permintaan `pending` yang melewati batas waktu `pending_expire_hours` (default 24 jam) sejak `requested_at` otomatis berubah menjadi status `expired` (`expired_at` tercatat) oleh scheduler (`app:expire-pending-loans`) maupun *guard* saat approval, tanpa mengubah stok buku dan langsung membebaskan kuota anggota.
 
 ### 5.5 Perubahan stok
 `borrowed_count` dihitung dari transaksi `borrowed` yang belum dikembalikan.
@@ -322,6 +323,7 @@ Status yang disimpan:
 - `returned`
 - `rejected`
 - `cancelled`
+- `expired`
 
 `overdue` adalah kondisi turunan, bukan status tersimpan.
 
@@ -331,6 +333,7 @@ Status yang disimpan:
 | pending | Approve/serah buku | borrowed | Petugas/Admin |
 | pending | Reject | rejected | Petugas/Admin |
 | pending | Cancel | cancelled | Anggota pemilik |
+| pending | Auto-expire (lewat batas ambil) | expired | Sistem (scheduler / guard approval) |
 | borrowed | Ajukan kembali | return_pending | Anggota pemilik |
 | borrowed / return_pending | Konfirmasi kembali | returned | Petugas/Admin |
 
@@ -416,11 +419,12 @@ Satu request hanya memiliki satu buku:
 - `returned_at` DATETIME nullable
 - `rejected_at` DATETIME nullable
 - `cancelled_at` DATETIME nullable
+- `expired_at` DATETIME nullable
 - `status`
 - `rejection_reason` TEXT nullable
 - timestamps
 
-Index yang dipertimbangkan: `(member_id, status)`, `(book_id, status)`, `(due_at, status)`, serta index foreign key. Index bukan pengganti authorization atau validasi aturan bisnis.
+Index yang dipertimbangkan: `(member_id, status)`, `(book_id, status)`, `(due_at, status)`, `(status, requested_at)`, serta index foreign key. Index bukan pengganti authorization atau validasi aturan bisnis.
 
 ### 8.6 `activity_logs`
 - `id` BIGINT PK
@@ -528,7 +532,6 @@ Tidak ada `loan_items` karena satu request hanya satu buku.
 - Jangan percaya nama file dari pengguna.
 - Jangan izinkan SVG tanpa sanitasi dan alasan kuat.
 - Simpan di lokasi yang tidak dapat mengeksekusi script.
-- E-book bukan bagian MVP.
 
 ### Database dan deployment
 - Foreign key, unique constraint, dan index yang sesuai.
@@ -655,13 +658,8 @@ Test otomatis bukan bukti bahwa sistem bebas kerentanan.
 
 ## 14. Di Luar MVP
 
-- Upload e-book.
-- PDF/EPUB reader.
-- Reading progress.
-- Peminjaman digital.
 - Notifikasi SMS/WhatsApp.
 - Tombol penguncian akun otomatis ("Bukan saya, amankan akun") dari email peringatan keamanan (Opsi 5C).
-- Pelunasan denda tunai di loket dan pembebasan denda (`waived`) oleh Petugas/Admin.
 - Multi-cabang.
 - Manajemen rak kompleks.
 - Aplikasi mobile native.
@@ -688,11 +686,11 @@ Test otomatis bukan bukti bahwa sistem bebas kerentanan.
 | Overdue | Dihitung otomatis |
 | Blokir request karena overdue / denda belum lunas | Ya |
 | Denda keterlambatan & pembayaran | Kumulatif (`total_amount` & `paid_amount`) via Midtrans Snap |
-| Pelunasan tunai / waive staf | Tahap berikutnya |
+| Pelunasan tunai / waive staf | Didukung (tunai: Petugas/Admin; waive: khusus Admin) |
+| Auto-expire `pending` | Aktif (`pending_expire_hours` default 24 jam → status `expired`) |
 | Kategori delete | Restrict jika masih direferensikan |
 | Buku delete | Soft delete; blokir jika Pending/Borrowed |
 | Laporan | Filter, print view, CSV |
-| E-book | Tahap berikutnya |
 
 Konfigurasi kebijakan (kuota dan durasi) harus terpusat di `config/library.php`, bukan tersebar di controller/view.
 

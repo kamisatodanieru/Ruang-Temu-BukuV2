@@ -104,8 +104,7 @@
         @else
             <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
                 @foreach ($books as $book)
-                    <article style="--stagger: {{ $loop->index }}"
-                             class="rtb-reveal rtb-card rtb-card-hover group rounded-2xl p-3.5 flex flex-col">
+                    <article class="rtb-reveal rtb-stagger-{{ min($loop->index, 12) }} rtb-card rtb-card-hover group rounded-2xl p-3.5 flex flex-col">
                         <a href="{{ route('catalog.show', $book) }}" class="book-cover-frame block aspect-[3/4] rounded-xl bg-slate-100 overflow-hidden relative">
                             @if ($book->coverUrl())
                                 <img src="{{ $book->coverUrl() }}"

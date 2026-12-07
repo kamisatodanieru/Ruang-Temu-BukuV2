@@ -27,7 +27,7 @@
         })();
     </script>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
-    <style>
+    <style nonce="{{ \Illuminate\Support\Facades\Vite::cspNonce() }}">
         :root {
             --bg-canvas: #FAF7F2;
             --bg-surface: #FFFFFF;
@@ -185,6 +185,20 @@
             animation: rtbRevealUp 0.65s var(--ease-out-expo) backwards;
             animation-delay: calc(var(--stagger, 0) * 45ms);
         }
+
+        .rtb-stagger-0 { --stagger: 0; }
+        .rtb-stagger-1 { --stagger: 1; }
+        .rtb-stagger-2 { --stagger: 2; }
+        .rtb-stagger-3 { --stagger: 3; }
+        .rtb-stagger-4 { --stagger: 4; }
+        .rtb-stagger-5 { --stagger: 5; }
+        .rtb-stagger-6 { --stagger: 6; }
+        .rtb-stagger-7 { --stagger: 7; }
+        .rtb-stagger-8 { --stagger: 8; }
+        .rtb-stagger-9 { --stagger: 9; }
+        .rtb-stagger-10 { --stagger: 10; }
+        .rtb-stagger-11 { --stagger: 11; }
+        .rtb-stagger-12 { --stagger: 12; }
 
         .rtb-alert-enter {
             animation: rtbSlideDown 0.45s var(--ease-out-expo) backwards;

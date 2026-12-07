@@ -123,7 +123,7 @@
                         <p class="mt-0.5 text-xs text-slate-500">Format JPG, PNG, atau WEBP, maks. 2 MB.</p>
                         @if ($book->coverUrl())
                             <div class="my-2.5">
-                                <div class="book-cover-frame w-20 h-28 rounded-lg overflow-hidden" style="width: 5rem; height: 7rem;">
+                                <div class="book-cover-frame w-20 h-28 rounded-lg overflow-hidden">
                                     <img src="{{ $book->coverUrl() }}" alt="Sampul {{ $book->title }}" class="w-full h-full object-cover">
                                 </div>
                             </div>

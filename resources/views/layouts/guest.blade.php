@@ -27,7 +27,7 @@
         })();
     </script>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
-    <style>
+    <style nonce="{{ \Illuminate\Support\Facades\Vite::cspNonce() }}">
         :root {
             --bg-canvas: #FAF7F2;
             --bg-surface: #FFFFFF;
@@ -104,6 +104,10 @@
             animation: rtbRevealCard 0.7s var(--ease-out-expo) backwards;
         }
 
+        .rtb-guest-reveal-delayed {
+            animation-delay: 80ms;
+        }
+
         .rtb-guest-card {
             background-color: var(--bg-surface);
             border: 1px solid var(--border-subtle);
@@ -159,7 +163,7 @@
             </a>
         </div>
 
-        <div class="mt-7 sm:mx-auto sm:w-full sm:max-w-md px-4 rtb-guest-reveal" style="animation-delay: 80ms">
+        <div class="mt-7 sm:mx-auto sm:w-full sm:max-w-md px-4 rtb-guest-reveal rtb-guest-reveal-delayed">
             <div class="rtb-guest-card py-8 px-6 rounded-2xl sm:px-10">
                 @if (session('status'))
                     <div role="alert" class="mb-6 rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-sm text-emerald-800">

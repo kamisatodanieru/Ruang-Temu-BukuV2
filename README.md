@@ -1,51 +1,69 @@
 # Ruang Temu Buku v2 — Sistem Informasi Perpustakaan Berbasis Web
 
-Aplikasi pengelolaan operasional perpustakaan fisik berbasis **Laravel 12** dan **MySQL / MariaDB** yang dibangun dengan prinsip **Security by Design**, **Clean Code**, dan integritas transaksi data.
+Aplikasi pengelolaan operasional perpustakaan fisik berbasis **Laravel 12**, **Blade + Tailwind CSS (Vite)**, dan **MySQL / MariaDB** yang dibangun dengan prinsip **Security by Design**, **Clean Code**, dan integritas transaksi data.
 
 ---
 
-## 1. Fitur Utama (MVP)
+## 1. Fitur Utama yang Berjalan
 
-- **Autentikasi & Akun Aman:**
-  - Registrasi publik khusus Anggota (penetapan role `anggota` dan status `active` secara otoritatif di server).
-  - Login dengan *progressive rate limiting* (maks. 3 percobaan gagal per sesi dengan timeout bertingkat: 1 menit, 5 menit, 15 menit, hingga 1 jam), pesan kegagalan generik anti-enumerasi, dan *session regeneration*.
+- **Autentikasi & Pengerasan Keamanan:**
+  - Registrasi publik khusus Anggota (penetapan role `anggota` dan status `active` secara otoritatif di server) dengan standar kata sandi **NIST SP 800-63B Rev. 4** (15–64 karakter).
+  - **CAPTCHA gambar *mixed-case*** berbasis sesi/token per-formulir pada halaman Login dan Register dengan auto-refresh dan rate limit khusus.
+  - Login dengan *progressive rate limiting* (maks. 3 percobaan gagal per sesi dengan lockout bertingkat: 1 menit, 5 menit, 15 menit, hingga 1 jam), proteksi *password spraying* per-IP, pesan kegagalan generik anti-enumerasi, dan *session regeneration*.
   - Logout wajib menggunakan metode `POST` dengan invalidasi session & regenerasi CSRF token.
   - Lupa & Reset Password menggunakan token broker Laravel dengan respons generik.
   - Pencabutan sesi aktif otomatis (*mid-session revocation*) apabila akun dinonaktifkan oleh Admin.
+  - Header keamanan ketat (`SecurityHeadersMiddleware`): **CSP dengan *per-request nonce* untuk `script-src` dan `style-src` tanpa `'unsafe-inline'`**, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, dan cookie `HttpOnly` / `Secure`.
 - **Role-Based Access Control (RBAC) & Anti-IDOR:**
   - Tiga role: `admin`, `petugas`, dan `anggota` (serta pengunjung `guest` untuk Katalog Publik).
-  - Otorisasi berlapis menggunakan Middleware (`auth`, `active`, `role`) dan Policy (`UserPolicy`, `CategoryPolicy`, `BookPolicy`, `LoanPolicy`, `ActivityLogPolicy`).
-  - Pemeriksaan kepemilikan (*ownership check*) ketat pada setiap transaksi anggota.
+  - Otorisasi berlapis menggunakan Middleware (`auth`, `active`, `role`) dan Policy (`UserPolicy`, `CategoryPolicy`, `TagPolicy`, `BookPolicy`, `LoanPolicy`, `FinePolicy`, `ActivityLogPolicy`).
+  - Pemeriksaan kepemilikan (*ownership check*) ketat pada setiap transaksi dan denda anggota.
 - **Manajemen Katalog & Koleksi:**
-  - CRUD Kategori dengan proteksi `RESTRICT` jika masih direferensikan buku.
-  - CRUD Buku dengan perhitungan `available_stock = total_stock - borrowed_count` secara otoritatif di server, *soft delete* yang diblokir bila ada transaksi `pending`/`borrowed`, dan upload cover aman (allowlist JPG/PNG/WEBP, validasi MIME & dimensi, penamaan UUID acak).
-  - Katalog Publik dengan pencarian judul/pengarang, filter kategori, dan filter ketersediaan.
-- **Sirkulasi Peminjaman & Pengembalian:**
-  - Pengajuan 1 buku per request dengan kuota maksimal 3 transaksi aktif (`pending` + `borrowed`), larangan duplikasi buku aktif yang sama, dan blokir otomatis jika memiliki pinjaman *overdue*.
-  - Persetujuan (*approval*), penolakan (*rejection* dengan alasan wajib), pembatalan `Pending`, dan konfirmasi pengembalian yang dilindungi `DB::transaction()` serta `lockForUpdate()` dengan urutan *row locking* konsisten.
+  - CRUD Kategori dengan proteksi `RESTRICT` jika masih direferensikan buku, serta manajemen **Tag** (hingga 5 tag per buku).
+  - CRUD Buku dengan perhitungan `available_stock = total_stock - borrowed_count` secara otoritatif di server, *soft delete* yang diblokir bila ada transaksi aktif (`pending`/`borrowed`/`return_pending`), dan upload cover aman (allowlist JPG/PNG/WEBP, validasi MIME & dimensi, penamaan UUID acak).
+  - Katalog Publik dengan pencarian judul/pengarang, filter kategori/tag, dan filter ketersediaan.
+- **Sirkulasi Peminjaman, Pengembalian & Auto-Expire:**
+  - Pengajuan 1 buku per request dengan kuota maksimal 3 transaksi aktif (`pending` + `borrowed` + `return_pending`), larangan duplikasi buku aktif yang sama, serta blokir otomatis jika memiliki pinjaman *overdue* atau denda belum lunas.
+  - **Auto-Expire Permintaan `Pending`:** Permintaan berstatus `pending` yang melewati batas waktu pengambilan (`LIBRARY_PENDING_EXPIRE_HOURS`, default `24` jam) otomatis ditandai **`expired`** (`Kedaluwarsa`) melalui perintah terjadwal `app:expire-pending-loans` maupun *guard* saat approval, tanpa mengubah stok buku dan langsung membebaskan kuota anggota.
+  - Persetujuan (*approval*), penolakan (*rejection* dengan alasan wajib), pembatalan `Pending`, pengajuan pengembalian (`return_pending`), dan konfirmasi pengembalian yang dilindungi `DB::transaction()` serta `lockForUpdate()` dengan urutan *row locking* konsisten.
+- **Denda Keterlambatan & Pembayaran (Midtrans Snap + Loket):**
+  - Perhitungan denda keterlambatan kumulatif (`overdue_days`, `total_amount`, `paid_amount`) berdasarkan tarif `LIBRARY_FINE_PER_DAY`.
+  - Pembayaran denda online melalui **Midtrans Snap** dengan panggilan HTTP di luar DB lock, pembatalan order usang otomatis, sinkronisasi status, dan verifikasi webhook **SHA-512** (`hash_equals`) yang idempoten.
+  - Pencatatan pelunasan denda tunai di loket oleh Petugas/Admin serta pembebasan denda (`waived`) dengan alasan wajib khusus Admin (*segregation of duties*).
 - **Dashboard, Laporan, & Audit Log:**
-  - Dashboard aktual spesifik untuk Admin, Petugas, dan Anggota.
-  - Laporan transaksi dengan filter tanggal/status, tampilan *print-friendly*, serta **Export CSV** dengan sanitasi anti-*CSV Formula Injection*.
-  - Jejak audit (*append-only* `activity_logs`) untuk seluruh aktivitas kritis.
+  - Dashboard aktual spesifik untuk Admin, Petugas, dan Anggota dengan Mode Terang & Gelap (otomatis mode terang saat dicetak).
+  - Laporan transaksi dengan filter tanggal/status/pencarian, tampilan *print-friendly*, serta **Export CSV** dengan sanitasi anti-*CSV Formula Injection*.
+  - Jejak audit (*append-only* `activity_logs`) untuk seluruh aktivitas kritis termasuk percobaan login gagal dan auto-expire sistem.
+- **Sistem Backup Terenkripsi, Verifikasi 3 Lapis & Scheduler Admin:**
+  - Pembuatan arsip backup penuh (`full`: SQL + cover) atau database (`db`) terenkripsi **AES-256** (termasuk `manifest.json`), penyimpanan temporer privat (`storage/app/private/temp`), dan streaming ekspor SQL via `cursor()`.
+  - Verifikasi integritas 3 lapis (checksum SHA-256 arsip, verifikasi tanda tangan HMAC manifest, dan validasi hash tiap file internal) termasuk unggah verifikasi arsip eksternal dan unduh file sidecar `.sha256`.
+  - Penjadwalan backup & verifikasi integritas dinamis dari panel Admin (`BackupScheduleService`) dengan tanda tangan integritas konfigurasi serta rotasi retensi otomatis.
 
 ---
 
 ## 2. Persyaratan Lingkungan
 
-- **PHP:** `>= 8.2`
+- **PHP:** `>= 8.2` (ekstensi `gd`, `zip`, `pdo_mysql`, `mbstring`, `openssl`)
 - **Database:** MySQL 8.0+ / MariaDB 10.6+
 - **Composer:** `2.x`
+- **Node.js & NPM:** `18+` (untuk build aset Vite / Tailwind CSS)
 
 ---
 
 ## 3. Panduan Instalasi & Konfigurasi
 
-1. **Salin konfigurasi environment:**
+1. **Pasang dependency & build aset frontend:**
+   ```bash
+   composer install
+   npm install
+   npm run build
+   ```
+2. **Salin konfigurasi environment:**
    ```bash
    cp .env.example .env
    php artisan key:generate
    ```
-2. **Konfigurasi database di `.env`:**
+3. **Konfigurasi database & layanan di `.env`:**
    Gunakan akun database dengan hak akses minimum (*least privilege*: `SELECT`, `INSERT`, `UPDATE`, `DELETE`, serta `CREATE`/`ALTER`/`INDEX`/`REFERENCES` saat migrasi):
    ```env
    DB_CONNECTION=mysql
@@ -54,8 +72,16 @@ Aplikasi pengelolaan operasional perpustakaan fisik berbasis **Laravel 12** dan 
    DB_DATABASE=ruang_temu_bukuv2
    DB_USERNAME=root
    DB_PASSWORD=
+
+   # Midtrans Snap (Sandbox / Production)
+   MIDTRANS_SERVER_KEY=
+   MIDTRANS_CLIENT_KEY=
+   MIDTRANS_IS_PRODUCTION=false
+
+   # Backup Terenkripsi (wajib diisi pada production)
+   BACKUP_ARCHIVE_PASSWORD=
    ```
-3. **Jalankan migrasi, seeder awal, dan symlink storage:**
+4. **Jalankan migrasi, seeder awal, dan symlink storage:**
    ```bash
    php artisan migrate --seed
    php artisan storage:link
@@ -64,17 +90,38 @@ Aplikasi pengelolaan operasional perpustakaan fisik berbasis **Laravel 12** dan 
 
 ---
 
-## 4. Konfigurasi Kebijakan Perpustakaan
+## 4. Konfigurasi Kebijakan Perpustakaan & Scheduler
 
-Kebijakan kuota dan durasi peminjaman dikelola secara terpusat di `config/library.php`:
-- `LIBRARY_MAX_ACTIVE_LOANS` (default: `3` transaksi aktif `pending` + `borrowed`)
+Kebijakan operasional dikelola secara terpusat di [config/library.php](config/library.php):
+- `LIBRARY_MAX_ACTIVE_LOANS` (default: `3` transaksi aktif `pending` + `borrowed` + `return_pending`)
 - `LIBRARY_LOAN_DURATION_DAYS` (default: `7` hari sejak disetujui)
+- `LIBRARY_PENDING_EXPIRE_HOURS` (default: `24` jam batas pengambilan sebelum `pending` otomatis menjadi `expired`)
+- `LIBRARY_FINE_PER_DAY` (default: `1000` Rupiah/hari keterlambatan)
+- `CAPTCHA_ENABLED` (default: `true`)
+- `BACKUP_RPO_HOURS`, `BACKUP_RTO_HOURS`, `BACKUP_RETENTION_DAYS`, `BACKUP_MAX_FILES`, `BACKUP_ARCHIVE_PASSWORD`
+
+### Menjalankan Tugas Terjadwal (Scheduler)
+Agar jadwal **Auto-Expire peminjaman `pending`** (tiap 15 menit) dan **Backup & Verifikasi Integritas otomatis** berjalan sesuai jadwal di [routes/console.php](routes/console.php), aktifkan Laravel Scheduler:
+- **Pengembangan lokal:**
+  ```bash
+  php artisan schedule:work
+  ```
+- **Produksi (Cron / Task Scheduler per menit):**
+  ```bash
+  php artisan schedule:run
+  ```
+- **Eksekusi manual via CLI:**
+  ```bash
+  php artisan app:expire-pending-loans
+  php artisan app:backup --type=full --prune
+  php artisan app:backup-verify
+  ```
 
 ---
 
 ## 5. Pengujian Otomatis & Standar Kode
 
-- **Menjalankan seluruh test suite (Unit, Feature, Authorization, IDOR, Concurrency, Security Regression):**
+- **Menjalankan seluruh test suite (Unit, Feature, Authorization, IDOR, Concurrency, Midtrans, CAPTCHA, Backup, Security Regression):**
   ```bash
   php artisan test
   ```
@@ -87,6 +134,8 @@ Kebijakan kuota dan durasi peminjaman dikelola secara terpusat di `config/librar
 
 ## 6. Panduan Backup & Restore Database
 
+Selain panel **Backup & Pemulihan** di menu Admin dan CLI `php artisan app:backup`, backup/restore manual MySQL dapat dilakukan melalui:
+
 - **Backup Database:**
   ```bash
   mysqldump -u <username> -p --single-transaction --routines --triggers ruang_temu_bukuv2 > backup_ruang_temu_buku_$(date +%F).sql
@@ -95,4 +144,4 @@ Kebijakan kuota dan durasi peminjaman dikelola secara terpusat di `config/librar
   ```bash
   mysql -u <username> -p ruang_temu_bukuv2 < backup_ruang_temu_buku_YYYY-MM-DD.sql
   ```
-  > Jangan pernah melakukan commit file dump database yang berisi data pengguna ke dalam repositori Git.
+  > Jangan pernah melakukan commit file dump database, arsip backup, atau `.env` yang berisi kredensial/data pengguna ke dalam repositori Git.

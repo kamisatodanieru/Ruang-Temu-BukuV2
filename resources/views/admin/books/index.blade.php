@@ -58,11 +58,11 @@
                                 <td class="px-5 py-4">
                                     <div class="flex items-center gap-3.5">
                                         @if ($book->coverUrl())
-                                            <div class="book-cover-frame w-10 h-14 rounded-md overflow-hidden shrink-0" style="width: 2.5rem; height: 3.5rem;">
+                                            <div class="book-cover-frame w-10 h-14 rounded-md overflow-hidden shrink-0">
                                                 <img src="{{ $book->coverUrl() }}" alt="Sampul {{ $book->title }}" class="w-full h-full object-cover">
                                             </div>
                                         @else
-                                            <div class="book-cover-frame w-10 h-14 rounded-md bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center text-[10px] font-serif italic text-slate-400 shrink-0 text-center leading-tight px-0.5" style="width: 2.5rem; height: 3.5rem;">
+                                            <div class="book-cover-frame w-10 h-14 rounded-md bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center text-[10px] font-serif italic text-slate-400 shrink-0 text-center leading-tight px-0.5">
                                                 Tanpa Sampul
                                             </div>
                                         @endif

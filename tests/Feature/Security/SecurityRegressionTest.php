@@ -168,7 +168,10 @@ class SecurityRegressionTest extends TestCase
             $csp = (string) $response->headers->get('Content-Security-Policy');
             $this->assertMatchesRegularExpression('/script-src[^;]*\'nonce-([A-Za-z0-9+\/=_-]+)\'/', $csp);
             $this->assertDoesNotMatchRegularExpression('/script-src[^;]*\'unsafe-inline\'/', $csp);
+            $this->assertMatchesRegularExpression('/style-src[^;]*\'nonce-([A-Za-z0-9+\/=_-]+)\'/', $csp);
+            $this->assertDoesNotMatchRegularExpression('/style-src[^;]*\'unsafe-inline\'/', $csp);
             $response->assertDontSee('onclick=', false);
+            $response->assertDontSee('style="', false);
         }
 
         preg_match('/script-src[^;]*\'nonce-([A-Za-z0-9+\/=_-]+)\'/', (string) $res1->headers->get('Content-Security-Policy'), $m1);
