@@ -2,32 +2,24 @@
     <div class="space-y-6">
         {{-- Ringkasan Pengaturan Cadangan --}}
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div style="--stagger: 1" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+            <div class="rtb-reveal rtb-stagger-1 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                 <div>
                     <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Jadwal Otomatis</p>
                     <p class="mt-2 font-serif text-xl font-semibold text-slate-900">
-                        @if ($scheduleData['overview']['is_active'])
-                            <span class="text-emerald-700">{{ $scheduleData['overview']['headline'] }}</span>
-                        @else
-                            <span class="text-slate-500">{{ $scheduleData['overview']['headline'] }}</span>
-                        @endif
+                        <span class="text-emerald-700">{{ $scheduleData['overview']['headline'] }}</span>
                     </p>
                     <p class="mt-1 text-xs text-slate-500">
-                        @if ($scheduleData['overview']['next_backup_at'])
-                            Berikutnya: {{ $scheduleData['overview']['next_backup_at']->format('d M H:i') }} WIB ({{ $scheduleData['overview']['next_backup_label'] }}).
-                        @else
-                            Penjadwalan otomatis nonaktif.
-                        @endif
+                        Berikutnya: {{ $scheduleData['overview']['next_backup_at']->format('d M H:i') }} WIB.
                     </p>
                 </div>
-                <span class="w-10 h-10 rounded-xl {{ $scheduleData['overview']['is_active'] ? 'bg-indigo-50 border-indigo-200 text-indigo-600' : 'bg-slate-100 border-slate-200 text-slate-500' }} border flex items-center justify-center shrink-0">
+                <span class="w-10 h-10 rounded-xl bg-indigo-50 border-indigo-200 text-indigo-600 border flex items-center justify-center shrink-0">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
                 </span>
             </div>
 
-            <div style="--stagger: 2" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+            <div class="rtb-reveal rtb-stagger-2 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                 <div>
                     <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Keamanan Arsip</p>
                     <p class="mt-2 font-serif text-xl font-semibold text-slate-900">
@@ -52,7 +44,7 @@
                 </span>
             </div>
 
-            <div style="--stagger: 3" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+            <div class="rtb-reveal rtb-stagger-3 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                 <div>
                     <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Pemeriksaan File</p>
                     <p class="mt-2 font-serif text-xl font-semibold text-slate-900">Tersedia</p>
@@ -65,7 +57,7 @@
                 </span>
             </div>
 
-            <div style="--stagger: 4" class="rtb-reveal rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
+            <div class="rtb-reveal rtb-stagger-4 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                 <div>
                     <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Batas Penyimpanan</p>
                     <p class="mt-2 font-serif text-xl font-semibold text-slate-900">
@@ -179,39 +171,26 @@
         @endif
 
         {{-- Panel Buat Cadangan Baru --}}
-        <div style="--stagger: 5" class="rtb-reveal rtb-card rounded-2xl p-5 sm:p-6">
+        <div class="rtb-reveal rtb-stagger-5 rtb-card rounded-2xl p-5 sm:p-6">
             <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                 <div>
                     <h2 class="font-serif text-base sm:text-lg font-semibold text-slate-900">
                         Buat Cadangan Baru
                     </h2>
                     <p class="mt-1 text-xs sm:text-sm text-slate-600">
-                        Simpan salinan data perpustakaan beserta sampul buku.
+                        Simpan salinan basis data perpustakaan beserta seluruh sampul buku dalam satu arsip.
                     </p>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2.5">
                     <form method="POST" action="{{ route('admin.backups.store') }}" class="inline">
                         @csrf
-                        <input type="hidden" name="type" value="full">
                         <button type="submit"
                                 class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5m8.25 3v6.75m0 0l-3-3m3 3l3-3M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" />
                             </svg>
-                            <span>Cadangan Lengkap</span>
-                        </button>
-                    </form>
-
-                    <form method="POST" action="{{ route('admin.backups.store') }}" class="inline">
-                        @csrf
-                        <input type="hidden" name="type" value="db">
-                        <button type="submit"
-                                class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200">
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375" />
-                            </svg>
-                            <span>Basis Data Saja</span>
+                            <span>Buat Cadangan</span>
                         </button>
                     </form>
 
@@ -231,17 +210,16 @@
 
         {{-- Panel Pengaturan Jadwal Otomatis --}}
         @php
-            $currentDbFreq = old('db_frequency', $scheduleData['db']['frequency']);
-            $currentFullFreq = old('full_frequency', $scheduleData['full']['frequency']);
+            $currentBackupFreq = old('backup_frequency', $scheduleData['backup']['frequency']);
         @endphp
-        <div style="--stagger: 6" class="rtb-reveal rtb-card rounded-2xl p-5 sm:p-6">
+        <div class="rtb-reveal rtb-stagger-6 rtb-card rounded-2xl p-5 sm:p-6">
             <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                 <div>
                     <h2 class="font-serif text-base sm:text-lg font-semibold text-slate-900">
                         Pengaturan Jadwal Otomatis
                     </h2>
                     <p class="mt-1 text-xs sm:text-sm text-slate-600">
-                        Atur frekuensi dan waktu pencadangan otomatis (zona waktu WIB) serta pemeriksaan integritas harian.
+                        Atur frekuensi dan waktu pencadangan otomatis (basis data &amp; sampul buku, zona waktu WIB) serta pemeriksaan integritas harian.
                     </p>
                 </div>
 
@@ -262,173 +240,93 @@
                 @csrf
                 @method('PUT')
 
-                <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                    {{-- 1. Jadwal Cadangan Basis Data --}}
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {{-- 1. Jadwal Cadangan Otomatis (Basis Data + Sampul Buku) --}}
                     <div class="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-3">
                         <div class="flex items-start justify-between gap-2">
-                            <label class="inline-flex items-center gap-2 text-sm font-semibold text-slate-900 cursor-pointer">
-                                <input type="checkbox"
-                                       name="db_enabled"
-                                       value="1"
-                                       @checked((bool) old('db_enabled', $scheduleData['db']['enabled']))
-                                       class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
-                                <span>Basis Data Saja</span>
-                            </label>
-                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium {{ $scheduleData['db']['enabled'] ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-600 border border-slate-200' }}">
-                                {{ $scheduleData['db']['enabled'] ? 'Aktif' : 'Nonaktif' }}
+                            <div>
+                                <span class="text-sm font-semibold text-slate-900">Cadangan Otomatis</span>
+                                <p class="text-[11px] text-slate-500">Mencakup basis data dan seluruh sampul buku.</p>
+                            </div>
+                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                                Wajib Aktif
                             </span>
                         </div>
 
                         <div>
-                            <label for="db_frequency" class="block text-xs font-medium text-slate-600">Frekuensi</label>
-                            <select id="db_frequency"
-                                    name="db_frequency"
-                                    data-schedule-frequency="db"
+                            <label for="backup_frequency" class="block text-xs font-medium text-slate-600">Frekuensi</label>
+                            <select id="backup_frequency"
+                                    name="backup_frequency"
+                                    data-schedule-frequency="backup"
                                     class="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs shadow-sm">
-                                <option value="every_six_hours" @selected($currentDbFreq === 'every_six_hours')>Setiap 6 Jam</option>
-                                <option value="twice_daily" @selected($currentDbFreq === 'twice_daily')>Setiap 12 Jam (2x Sehari)</option>
-                                <option value="daily" @selected($currentDbFreq === 'daily')>Setiap Hari</option>
-                                <option value="weekly" @selected($currentDbFreq === 'weekly')>Mingguan</option>
+                                <option value="every_six_hours" @selected($currentBackupFreq === 'every_six_hours')>Setiap 6 Jam</option>
+                                <option value="twice_daily" @selected($currentBackupFreq === 'twice_daily')>Setiap 12 Jam (2x Sehari)</option>
+                                <option value="daily" @selected($currentBackupFreq === 'daily')>Setiap Hari</option>
+                                <option value="weekly" @selected($currentBackupFreq === 'weekly')>Mingguan</option>
+                                <option value="monthly" @selected($currentBackupFreq === 'monthly')>Bulanan</option>
                             </select>
-                            @error('db_frequency')
+                            @error('backup_frequency')
                                 <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
                             @enderror
                         </div>
 
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
-                                <label for="db_time" class="block text-xs font-medium text-slate-600">Jam (WIB)</label>
-                                <input id="db_time"
-                                       name="db_time"
+                                <label for="backup_time" class="block text-xs font-medium text-slate-600">Jam (WIB)</label>
+                                <input id="backup_time"
+                                       name="backup_time"
                                        type="time"
                                        required
-                                       value="{{ old('db_time', $scheduleData['db']['time']) }}"
+                                       value="{{ old('backup_time', $scheduleData['backup']['time']) }}"
                                        class="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs shadow-sm">
-                                @error('db_time')
+                                @error('backup_time')
                                     <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
                                 @enderror
                             </div>
 
-                            <div data-schedule-field="db-weekly" class="{{ $currentDbFreq === 'weekly' ? '' : 'hidden' }}">
-                                <label for="db_day_of_week" class="block text-xs font-medium text-slate-600">Hari</label>
-                                <select id="db_day_of_week"
-                                        name="db_day_of_week"
+                            <div data-schedule-field="backup-weekly" class="{{ $currentBackupFreq === 'weekly' ? '' : 'hidden' }}">
+                                <label for="backup_day_of_week" class="block text-xs font-medium text-slate-600">Hari</label>
+                                <select id="backup_day_of_week"
+                                        name="backup_day_of_week"
                                         class="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs shadow-sm">
                                     @foreach ($daysOfWeek as $dayIndex => $dayLabel)
-                                        <option value="{{ $dayIndex }}" @selected((int) old('db_day_of_week', $scheduleData['db']['day_of_week']) === $dayIndex)>{{ $dayLabel }}</option>
+                                        <option value="{{ $dayIndex }}" @selected((int) old('backup_day_of_week', $scheduleData['backup']['day_of_week']) === $dayIndex)>{{ $dayLabel }}</option>
                                     @endforeach
                                 </select>
-                                @error('db_day_of_week')
-                                    <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
-                                @enderror
-                            </div>
-                        </div>
-
-                        <p class="text-[11px] text-slate-500">
-                            @if ($scheduleData['db']['next_run_at'])
-                                Berikutnya: <span class="font-mono font-medium text-slate-700">{{ $scheduleData['db']['next_run_at']->format('d M Y H:i') }} WIB</span>
-                            @else
-                                Jadwal tidak aktif.
-                            @endif
-                        </p>
-                    </div>
-
-                    {{-- 2. Jadwal Cadangan Lengkap --}}
-                    <div class="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-3">
-                        <div class="flex items-start justify-between gap-2">
-                            <label class="inline-flex items-center gap-2 text-sm font-semibold text-slate-900 cursor-pointer">
-                                <input type="checkbox"
-                                       name="full_enabled"
-                                       value="1"
-                                       @checked((bool) old('full_enabled', $scheduleData['full']['enabled']))
-                                       class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
-                                <span>Cadangan Lengkap</span>
-                            </label>
-                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium {{ $scheduleData['full']['enabled'] ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' : 'bg-slate-100 text-slate-600 border border-slate-200' }}">
-                                {{ $scheduleData['full']['enabled'] ? 'Aktif' : 'Nonaktif' }}
-                            </span>
-                        </div>
-
-                        <div>
-                            <label for="full_frequency" class="block text-xs font-medium text-slate-600">Frekuensi</label>
-                            <select id="full_frequency"
-                                    name="full_frequency"
-                                    data-schedule-frequency="full"
-                                    class="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs shadow-sm">
-                                <option value="daily" @selected($currentFullFreq === 'daily')>Setiap Hari</option>
-                                <option value="weekly" @selected($currentFullFreq === 'weekly')>Mingguan</option>
-                                <option value="monthly" @selected($currentFullFreq === 'monthly')>Bulanan</option>
-                            </select>
-                            @error('full_frequency')
-                                <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
-                            @enderror
-                        </div>
-
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
-                                <label for="full_time" class="block text-xs font-medium text-slate-600">Jam (WIB)</label>
-                                <input id="full_time"
-                                       name="full_time"
-                                       type="time"
-                                       required
-                                       value="{{ old('full_time', $scheduleData['full']['time']) }}"
-                                       class="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs shadow-sm">
-                                @error('full_time')
+                                @error('backup_day_of_week')
                                     <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
                                 @enderror
                             </div>
 
-                            <div data-schedule-field="full-weekly" class="{{ $currentFullFreq === 'weekly' ? '' : 'hidden' }}">
-                                <label for="full_day_of_week" class="block text-xs font-medium text-slate-600">Hari</label>
-                                <select id="full_day_of_week"
-                                        name="full_day_of_week"
-                                        class="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs shadow-sm">
-                                    @foreach ($daysOfWeek as $dayIndex => $dayLabel)
-                                        <option value="{{ $dayIndex }}" @selected((int) old('full_day_of_week', $scheduleData['full']['day_of_week']) === $dayIndex)>{{ $dayLabel }}</option>
-                                    @endforeach
-                                </select>
-                                @error('full_day_of_week')
-                                    <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
-                                @enderror
-                            </div>
-
-                            <div data-schedule-field="full-monthly" class="{{ $currentFullFreq === 'monthly' ? '' : 'hidden' }}">
-                                <label for="full_day_of_month" class="block text-xs font-medium text-slate-600">Tanggal</label>
-                                <select id="full_day_of_month"
-                                        name="full_day_of_month"
+                            <div data-schedule-field="backup-monthly" class="{{ $currentBackupFreq === 'monthly' ? '' : 'hidden' }}">
+                                <label for="backup_day_of_month" class="block text-xs font-medium text-slate-600">Tanggal</label>
+                                <select id="backup_day_of_month"
+                                        name="backup_day_of_month"
                                         class="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs shadow-sm">
                                     @for ($day = 1; $day <= 28; $day++)
-                                        <option value="{{ $day }}" @selected((int) old('full_day_of_month', $scheduleData['full']['day_of_month']) === $day)>Tanggal {{ $day }}</option>
+                                        <option value="{{ $day }}" @selected((int) old('backup_day_of_month', $scheduleData['backup']['day_of_month']) === $day)>Tanggal {{ $day }}</option>
                                     @endfor
                                 </select>
-                                @error('full_day_of_month')
+                                @error('backup_day_of_month')
                                     <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
                                 @enderror
                             </div>
                         </div>
 
                         <p class="text-[11px] text-slate-500">
-                            @if ($scheduleData['full']['next_run_at'])
-                                Berikutnya: <span class="font-mono font-medium text-slate-700">{{ $scheduleData['full']['next_run_at']->format('d M Y H:i') }} WIB</span>
-                            @else
-                                Jadwal tidak aktif.
-                            @endif
+                            Berikutnya: <span class="font-mono font-medium text-slate-700">{{ $scheduleData['backup']['next_run_at']->format('d M Y H:i') }} WIB</span>
                         </p>
                     </div>
 
-                    {{-- 3. Verifikasi Otomatis & Retensi --}}
+                    {{-- 2. Verifikasi Otomatis & Retensi --}}
                     <div class="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-3">
                         <div class="flex items-start justify-between gap-2">
-                            <label class="inline-flex items-center gap-2 text-sm font-semibold text-slate-900 cursor-pointer">
-                                <input type="checkbox"
-                                       name="verify_enabled"
-                                       value="1"
-                                       @checked((bool) old('verify_enabled', $scheduleData['verify']['enabled']))
-                                       class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
-                                <span>Verifikasi Hash Harian</span>
-                            </label>
-                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium {{ $scheduleData['verify']['enabled'] ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-600 border border-slate-200' }}">
-                                {{ $scheduleData['verify']['enabled'] ? 'Aktif' : 'Nonaktif' }}
+                            <div>
+                                <span class="text-sm font-semibold text-slate-900">Verifikasi Hash Harian</span>
+                                <p class="text-[11px] text-slate-500">Memeriksa keutuhan arsip cadangan terbaru setiap hari.</p>
+                            </div>
+                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                                Wajib Aktif
                             </span>
                         </div>
 
@@ -455,18 +353,14 @@
                         </label>
 
                         <p class="text-[11px] text-slate-500">
-                            @if ($scheduleData['verify']['next_run_at'])
-                                Berikutnya: <span class="font-mono font-medium text-slate-700">{{ $scheduleData['verify']['next_run_at']->format('d M Y H:i') }} WIB</span>
-                            @else
-                                Verifikasi otomatis nonaktif.
-                            @endif
+                            Berikutnya: <span class="font-mono font-medium text-slate-700">{{ $scheduleData['verify']['next_run_at']->format('d M Y H:i') }} WIB</span>
                         </p>
                     </div>
                 </div>
 
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
                     <p class="text-xs text-slate-500">
-                        Jalankan <span class="font-mono text-slate-700">php artisan schedule:work</span> (lokal/XAMPP) atau cron <span class="font-mono text-slate-700">schedule:run</span> (server) agar jadwal tereksekusi otomatis.
+                        Jadwal pencadangan dan pemeriksaan harian berjalan otomatis sesuai waktu WIB yang diatur.
                     </p>
                     <button type="submit"
                             class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm shrink-0">
@@ -477,13 +371,13 @@
         </div>
 
         {{-- Panel Cek Hash & Keaslian File Backup Eksternal --}}
-        <div style="--stagger: 6" class="rtb-reveal rtb-card rounded-2xl p-5 sm:p-6">
+        <div class="rtb-reveal rtb-stagger-6 rtb-card rounded-2xl p-5 sm:p-6">
             <div>
                 <h2 class="font-serif text-base sm:text-lg font-semibold text-slate-900">
                     Cek Hash &amp; Keaslian File Backup
                 </h2>
                 <p class="mt-1 text-xs sm:text-sm text-slate-600">
-                    Unggah file <span class="font-mono">.zip</span> dari komputer/flashdisk untuk memastikan arsip asli buatan sistem ini dan belum dimodifikasi (SHA-256 file utuh, enkripsi AES-256, tanda tangan HMAC-SHA256, dan checksum tiap isi arsip).
+                    Unggah file cadangan <span class="font-mono">.zip</span> untuk memastikan arsip asli dari sistem ini dan isinya masih utuh.
                 </p>
             </div>
 
@@ -513,7 +407,7 @@
                            type="text"
                            value="{{ old('expected_sha256') }}"
                            maxlength="200"
-                           placeholder="Tempel 64 karakter hex SHA-256 atau isi file .sha256"
+                           placeholder="Tempel kode SHA-256 atau isi file .sha256"
                            class="mt-1.5 block w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3.5 py-2 font-mono text-xs shadow-sm">
                     @error('expected_sha256')
                         <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
@@ -530,7 +424,7 @@
         </div>
 
         {{-- Tabel Daftar Arsip Cadangan --}}
-        <div style="--stagger: 6" class="rtb-reveal rtb-card rounded-2xl overflow-hidden">
+        <div class="rtb-reveal rtb-stagger-6 rtb-card rounded-2xl overflow-hidden">
             <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
                 <div>
                     <h3 class="font-serif text-base font-semibold text-slate-900">
@@ -550,7 +444,6 @@
                     <thead class="bg-slate-50">
                         <tr>
                             <th scope="col" class="px-5 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-600">Nama Arsip</th>
-                            <th scope="col" class="px-5 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-600">Jenis</th>
                             <th scope="col" class="px-5 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-600">Keamanan</th>
                             <th scope="col" class="px-5 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-600">Isi Data</th>
                             <th scope="col" class="px-5 py-3.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-600">Ukuran</th>
@@ -581,17 +474,6 @@
                                     @endif
                                 </td>
                                 <td class="px-5 py-4 whitespace-nowrap">
-                                    @if ($backup['backup_type'] === 'full')
-                                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700 border border-indigo-200/70">
-                                            Lengkap
-                                        </span>
-                                    @else
-                                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
-                                            Basis Data
-                                        </span>
-                                    @endif
-                                </td>
-                                <td class="px-5 py-4 whitespace-nowrap">
                                     @if ($backup['encrypted'])
                                         <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
                                             Terenkripsi
@@ -604,9 +486,7 @@
                                 </td>
                                 <td class="px-5 py-4 whitespace-nowrap text-xs text-slate-600">
                                     <div>{{ number_format($backup['total_records']) }} data</div>
-                                    @if ($backup['backup_type'] === 'full')
-                                        <div class="text-slate-500">{{ $backup['cover_files_count'] }} sampul</div>
-                                    @endif
+                                    <div class="text-slate-500">{{ $backup['cover_files_count'] }} sampul</div>
                                 </td>
                                 <td class="px-5 py-4 whitespace-nowrap font-mono text-xs text-slate-600">
                                     {{ $backup['size_formatted'] }}
@@ -649,7 +529,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="6" class="px-5 py-12 text-center text-slate-500">
+                                <td colspan="5" class="px-5 py-12 text-center text-slate-500">
                                     <p class="font-medium text-slate-700">Belum ada arsip cadangan.</p>
                                     <p class="mt-1 text-xs text-slate-500">Pilih tombol di atas untuk membuat cadangan pertama.</p>
                                 </td>

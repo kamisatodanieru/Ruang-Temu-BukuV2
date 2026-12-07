@@ -94,6 +94,7 @@ class LoginRequest extends FormRequest
 
         if ((bool) config('captcha.enabled', true)) {
             $rules['captcha'] = ['required', 'string', 'max:20'];
+            $rules['captcha_token'] = ['nullable', 'string', 'max:32', 'regex:/^[A-Za-z0-9_-]+$/'];
         }
 
         return $rules;
@@ -124,14 +125,16 @@ class LoginRequest extends FormRequest
                 }
 
                 $captchaService = app(CaptchaService::class);
+                $rawToken = $this->input('captcha_token');
+                $captchaToken = is_string($rawToken) ? $rawToken : null;
 
                 if ($validator->errors()->has('captcha')) {
-                    $captchaService->forget($this, CaptchaService::CONTEXT_LOGIN);
+                    $captchaService->forget($this, CaptchaService::CONTEXT_LOGIN, $captchaToken);
 
                     return;
                 }
 
-                if (! $captchaService->verifyAndConsume($this, CaptchaService::CONTEXT_LOGIN, $this->input('captcha'))) {
+                if (! $captchaService->verifyAndConsume($this, CaptchaService::CONTEXT_LOGIN, $this->input('captcha'), $captchaToken)) {
                     $validator->errors()->add('captcha', 'Kode keamanan (CAPTCHA) tidak sesuai atau sudah kedaluwarsa. Silakan coba lagi.');
                 }
             },

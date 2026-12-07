@@ -15,17 +15,9 @@ class BackupScheduleService
     /**
      * @var list<string>
      */
-    public const DB_FREQUENCIES = [
+    public const BACKUP_FREQUENCIES = [
         'every_six_hours',
         'twice_daily',
-        'daily',
-        'weekly',
-    ];
-
-    /**
-     * @var list<string>
-     */
-    public const FULL_FREQUENCIES = [
         'daily',
         'weekly',
         'monthly',
@@ -54,8 +46,7 @@ class BackupScheduleService
     /**
      * @return array{
      *     auto_prune: bool,
-     *     db: array{enabled: bool, frequency: string, time: string, day_of_week: int},
-     *     full: array{enabled: bool, frequency: string, time: string, day_of_week: int, day_of_month: int},
+     *     backup: array{enabled: bool, frequency: string, time: string, day_of_week: int, day_of_month: int},
      *     verify: array{enabled: bool, time: string},
      *     updated_at: string|null,
      *     updated_by: string|null
@@ -65,21 +56,15 @@ class BackupScheduleService
     {
         return $this->sanitizePayload([
             'auto_prune' => (bool) config('library.backup.schedule.auto_prune', true),
-            'db' => [
-                'enabled' => (bool) config('library.backup.schedule.db.enabled', true),
-                'frequency' => (string) config('library.backup.schedule.db.frequency', 'daily'),
-                'time' => (string) config('library.backup.schedule.db.time', '02:00'),
-                'day_of_week' => (int) config('library.backup.schedule.db.day_of_week', 0),
-            ],
-            'full' => [
-                'enabled' => (bool) config('library.backup.schedule.full.enabled', true),
-                'frequency' => (string) config('library.backup.schedule.full.frequency', 'weekly'),
-                'time' => (string) config('library.backup.schedule.full.time', '03:00'),
-                'day_of_week' => (int) config('library.backup.schedule.full.day_of_week', 0),
-                'day_of_month' => (int) config('library.backup.schedule.full.day_of_month', 1),
+            'backup' => [
+                'enabled' => true,
+                'frequency' => (string) config('library.backup.schedule.backup.frequency', 'daily'),
+                'time' => (string) config('library.backup.schedule.backup.time', '02:00'),
+                'day_of_week' => (int) config('library.backup.schedule.backup.day_of_week', 0),
+                'day_of_month' => (int) config('library.backup.schedule.backup.day_of_month', 1),
             ],
             'verify' => [
-                'enabled' => (bool) config('library.backup.schedule.verify.enabled', true),
+                'enabled' => true,
                 'time' => (string) config('library.backup.schedule.verify.time', '02:30'),
             ],
             'updated_at' => null,
@@ -92,8 +77,7 @@ class BackupScheduleService
      *
      * @return array{
      *     auto_prune: bool,
-     *     db: array{enabled: bool, frequency: string, time: string, day_of_week: int},
-     *     full: array{enabled: bool, frequency: string, time: string, day_of_week: int, day_of_month: int},
+     *     backup: array{enabled: bool, frequency: string, time: string, day_of_week: int, day_of_month: int},
      *     verify: array{enabled: bool, time: string},
      *     updated_at: string|null,
      *     updated_by: string|null
@@ -144,8 +128,7 @@ class BackupScheduleService
      * @param  array<string, mixed>  $input
      * @return array{
      *     auto_prune: bool,
-     *     db: array{enabled: bool, frequency: string, time: string, day_of_week: int},
-     *     full: array{enabled: bool, frequency: string, time: string, day_of_week: int, day_of_month: int},
+     *     backup: array{enabled: bool, frequency: string, time: string, day_of_week: int, day_of_month: int},
      *     verify: array{enabled: bool, time: string},
      *     updated_at: string|null,
      *     updated_by: string|null
@@ -171,8 +154,7 @@ class BackupScheduleService
      *
      * @return array{
      *     auto_prune: bool,
-     *     db: array{enabled: bool, frequency: string, time: string, day_of_week: int},
-     *     full: array{enabled: bool, frequency: string, time: string, day_of_week: int, day_of_month: int},
+     *     backup: array{enabled: bool, frequency: string, time: string, day_of_week: int, day_of_month: int},
      *     verify: array{enabled: bool, time: string},
      *     updated_at: string|null,
      *     updated_by: string|null
@@ -263,61 +245,44 @@ class BackupScheduleService
     {
         $cfg = $this->getSchedule();
 
-        $dbCron = $this->buildCronExpression($cfg['db']['frequency'], $cfg['db']['time'], $cfg['db']['day_of_week']);
-        $fullCron = $this->buildCronExpression($cfg['full']['frequency'], $cfg['full']['time'], $cfg['full']['day_of_week'], $cfg['full']['day_of_month']);
+        $backupCron = $this->buildCronExpression(
+            $cfg['backup']['frequency'],
+            $cfg['backup']['time'],
+            $cfg['backup']['day_of_week'],
+            $cfg['backup']['day_of_month'],
+        );
         $verifyCron = $this->buildCronExpression('daily', $cfg['verify']['time']);
 
-        $dbNext = $cfg['db']['enabled'] ? $this->nextRunAt($dbCron) : null;
-        $fullNext = $cfg['full']['enabled'] ? $this->nextRunAt($fullCron) : null;
-        $verifyNext = $cfg['verify']['enabled'] ? $this->nextRunAt($verifyCron) : null;
-
-        $enabledBackupCount = ($cfg['db']['enabled'] ? 1 : 0) + ($cfg['full']['enabled'] ? 1 : 0);
-
-        $earliestCarbon = null;
-        $earliestLabel = null;
-        if ($dbNext !== null) {
-            $earliestCarbon = $dbNext;
-            $earliestLabel = 'Basis Data';
-        }
-        if ($fullNext !== null && ($earliestCarbon === null || $fullNext->lt($earliestCarbon))) {
-            $earliestCarbon = $fullNext;
-            $earliestLabel = 'Lengkap';
-        }
+        $backupNext = $this->nextRunAt($backupCron);
+        $verifyNext = $this->nextRunAt($verifyCron);
+        $backupSummary = $this->describeTask(
+            $cfg['backup']['frequency'],
+            $cfg['backup']['time'],
+            $cfg['backup']['day_of_week'],
+            $cfg['backup']['day_of_month'],
+        );
 
         return [
             'auto_prune' => $cfg['auto_prune'],
             'updated_at' => $cfg['updated_at'],
             'updated_by' => $cfg['updated_by'],
-            'db' => [
-                ...$cfg['db'],
-                'cron' => $dbCron,
-                'next_run_at' => $dbNext,
-                'summary' => $cfg['db']['enabled']
-                    ? $this->describeTask($cfg['db']['frequency'], $cfg['db']['time'], $cfg['db']['day_of_week'])
-                    : 'Nonaktif',
-            ],
-            'full' => [
-                ...$cfg['full'],
-                'cron' => $fullCron,
-                'next_run_at' => $fullNext,
-                'summary' => $cfg['full']['enabled']
-                    ? $this->describeTask($cfg['full']['frequency'], $cfg['full']['time'], $cfg['full']['day_of_week'], $cfg['full']['day_of_month'])
-                    : 'Nonaktif',
+            'backup' => [
+                ...$cfg['backup'],
+                'cron' => $backupCron,
+                'next_run_at' => $backupNext,
+                'summary' => $backupSummary,
             ],
             'verify' => [
                 ...$cfg['verify'],
                 'cron' => $verifyCron,
                 'next_run_at' => $verifyNext,
-                'summary' => $cfg['verify']['enabled']
-                    ? $this->describeTask('daily', $cfg['verify']['time'])
-                    : 'Nonaktif',
+                'summary' => $this->describeTask('daily', $cfg['verify']['time']),
             ],
             'overview' => [
-                'is_active' => $enabledBackupCount > 0,
-                'enabled_count' => $enabledBackupCount,
-                'headline' => $enabledBackupCount > 0 ? "{$enabledBackupCount} Jadwal Aktif" : 'Nonaktif',
-                'next_backup_at' => $earliestCarbon,
-                'next_backup_label' => $earliestLabel,
+                'is_active' => true,
+                'headline' => 'Wajib Aktif',
+                'next_backup_at' => $backupNext,
+                'next_backup_summary' => $backupSummary,
             ],
         ];
     }
@@ -331,40 +296,31 @@ class BackupScheduleService
         $tz = (string) config('app.timezone', 'Asia/Jakarta');
         $pruneSuffix = $cfg['auto_prune'] ? ' --prune' : '';
 
-        if ($cfg['db']['enabled']) {
-            $dbCron = $this->buildCronExpression($cfg['db']['frequency'], $cfg['db']['time'], $cfg['db']['day_of_week']);
-            $schedule->command("app:backup --type=db{$pruneSuffix}")
-                ->cron($dbCron)
-                ->timezone($tz)
-                ->withoutOverlapping()
-                ->description('Backup database terjadwal');
-        }
+        $backupCron = $this->buildCronExpression(
+            $cfg['backup']['frequency'],
+            $cfg['backup']['time'],
+            $cfg['backup']['day_of_week'],
+            $cfg['backup']['day_of_month'],
+        );
+        $schedule->command("app:backup --type=full{$pruneSuffix}")
+            ->cron($backupCron)
+            ->timezone($tz)
+            ->withoutOverlapping()
+            ->description('Cadangan otomatis terjadwal (Basis Data + Sampul Buku)');
 
-        if ($cfg['verify']['enabled']) {
-            $verifyCron = $this->buildCronExpression('daily', $cfg['verify']['time']);
-            $schedule->command('app:backup-verify')
-                ->cron($verifyCron)
-                ->timezone($tz)
-                ->withoutOverlapping()
-                ->description('Verifikasi integritas SHA-256 harian atas backup terbaru (NIST CP-9(1))');
-        }
-
-        if ($cfg['full']['enabled']) {
-            $fullCron = $this->buildCronExpression($cfg['full']['frequency'], $cfg['full']['time'], $cfg['full']['day_of_week'], $cfg['full']['day_of_month']);
-            $schedule->command("app:backup --type=full{$pruneSuffix}")
-                ->cron($fullCron)
-                ->timezone($tz)
-                ->withoutOverlapping()
-                ->description('Full backup terjadwal (Database + Sampul Buku)');
-        }
+        $verifyCron = $this->buildCronExpression('daily', $cfg['verify']['time']);
+        $schedule->command('app:backup-verify')
+            ->cron($verifyCron)
+            ->timezone($tz)
+            ->withoutOverlapping()
+            ->description('Verifikasi integritas SHA-256 harian atas backup terbaru (NIST CP-9(1))');
     }
 
     /**
      * @param  array<string, mixed>  $input
      * @return array{
      *     auto_prune: bool,
-     *     db: array{enabled: bool, frequency: string, time: string, day_of_week: int},
-     *     full: array{enabled: bool, frequency: string, time: string, day_of_week: int, day_of_month: int},
+     *     backup: array{enabled: bool, frequency: string, time: string, day_of_week: int, day_of_month: int},
      *     verify: array{enabled: bool, time: string},
      *     updated_at: string|null,
      *     updated_by: string|null
@@ -372,37 +328,29 @@ class BackupScheduleService
      */
     private function sanitizePayload(array $input): array
     {
-        $dbIn = is_array($input['db'] ?? null) ? $input['db'] : [];
-        $fullIn = is_array($input['full'] ?? null) ? $input['full'] : [];
+        $backupIn = is_array($input['backup'] ?? null)
+            ? $input['backup']
+            : (is_array($input['full'] ?? null)
+                ? $input['full']
+                : (is_array($input['db'] ?? null) ? $input['db'] : []));
         $verifyIn = is_array($input['verify'] ?? null) ? $input['verify'] : [];
 
-        $dbFreq = (string) ($dbIn['frequency'] ?? 'daily');
-        if (! in_array($dbFreq, self::DB_FREQUENCIES, true)) {
-            $dbFreq = 'daily';
-        }
-
-        $fullFreq = (string) ($fullIn['frequency'] ?? 'weekly');
-        if (! in_array($fullFreq, self::FULL_FREQUENCIES, true)) {
-            $fullFreq = 'weekly';
+        $backupFreq = (string) ($backupIn['frequency'] ?? 'daily');
+        if (! in_array($backupFreq, self::BACKUP_FREQUENCIES, true)) {
+            $backupFreq = 'daily';
         }
 
         return [
             'auto_prune' => (bool) ($input['auto_prune'] ?? true),
-            'db' => [
-                'enabled' => (bool) ($dbIn['enabled'] ?? true),
-                'frequency' => $dbFreq,
-                'time' => $this->normalizeTime((string) ($dbIn['time'] ?? '02:00'), '02:00'),
-                'day_of_week' => max(0, min(6, (int) ($dbIn['day_of_week'] ?? 0))),
-            ],
-            'full' => [
-                'enabled' => (bool) ($fullIn['enabled'] ?? true),
-                'frequency' => $fullFreq,
-                'time' => $this->normalizeTime((string) ($fullIn['time'] ?? '03:00'), '03:00'),
-                'day_of_week' => max(0, min(6, (int) ($fullIn['day_of_week'] ?? 0))),
-                'day_of_month' => max(1, min(28, (int) ($fullIn['day_of_month'] ?? 1))),
+            'backup' => [
+                'enabled' => true,
+                'frequency' => $backupFreq,
+                'time' => $this->normalizeTime((string) ($backupIn['time'] ?? '02:00'), '02:00'),
+                'day_of_week' => max(0, min(6, (int) ($backupIn['day_of_week'] ?? 0))),
+                'day_of_month' => max(1, min(28, (int) ($backupIn['day_of_month'] ?? 1))),
             ],
             'verify' => [
-                'enabled' => (bool) ($verifyIn['enabled'] ?? true),
+                'enabled' => true,
                 'time' => $this->normalizeTime((string) ($verifyIn['time'] ?? '02:30'), '02:30'),
             ],
             'updated_at' => is_string($input['updated_at'] ?? null) ? $input['updated_at'] : null,

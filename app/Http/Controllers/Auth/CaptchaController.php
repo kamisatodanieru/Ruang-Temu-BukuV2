@@ -18,7 +18,8 @@ class CaptchaController extends Controller
             abort(404);
         }
 
-        $code = $captchaService->generate($request, $context);
+        $token = $request->query('token');
+        $code = $captchaService->generate($request, $context, is_string($token) ? $token : null);
         $pngBinary = $captchaService->renderPng($code);
 
         return response($pngBinary, 200, [

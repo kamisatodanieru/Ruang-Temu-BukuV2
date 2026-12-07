@@ -52,22 +52,14 @@ class BackupController extends Controller
     {
         Gate::authorize('manage-backups');
 
-        $validated = $request->validate([
-            'type' => ['required', 'string', 'in:full,db'],
-        ], [
-            'type.required' => 'Jenis cadangan wajib dipilih.',
-            'type.in' => 'Jenis cadangan harus berupa Lengkap atau Basis Data.',
-        ]);
-
         try {
-            $result = $this->backupService->createBackup($validated['type'], $request->user());
+            $result = $this->backupService->createBackup('full', $request->user());
             $pruned = $this->backupService->pruneOldBackups();
 
-            $typeLabel = $result['backup_type'] === 'full' ? 'Lengkap' : 'Basis Data';
             $encLabel = $result['encrypted'] ? 'Terenkripsi' : 'Standar';
             ActivityLogger::record(
                 action: 'backup.created',
-                description: "Membuat cadangan {$result['filename']} ({$typeLabel}, {$encLabel}).",
+                description: "Membuat cadangan {$result['filename']} ({$encLabel}).",
                 subject: null,
                 actor: $request->user(),
                 request: $request,
@@ -270,45 +262,30 @@ class BackupController extends Controller
 
         $validated = $request->validate([
             'auto_prune' => ['nullable', 'boolean'],
-            'db_enabled' => ['nullable', 'boolean'],
-            'db_frequency' => ['required', 'string', 'in:'.implode(',', BackupScheduleService::DB_FREQUENCIES)],
-            'db_time' => ['required', 'string', 'regex:/^(?:[01]\d|2[0-3]):[0-5]\d$/'],
-            'db_day_of_week' => ['required', 'integer', 'between:0,6'],
-            'full_enabled' => ['nullable', 'boolean'],
-            'full_frequency' => ['required', 'string', 'in:'.implode(',', BackupScheduleService::FULL_FREQUENCIES)],
-            'full_time' => ['required', 'string', 'regex:/^(?:[01]\d|2[0-3]):[0-5]\d$/'],
-            'full_day_of_week' => ['required', 'integer', 'between:0,6'],
-            'full_day_of_month' => ['required', 'integer', 'between:1,28'],
-            'verify_enabled' => ['nullable', 'boolean'],
+            'backup_frequency' => ['required', 'string', 'in:'.implode(',', BackupScheduleService::BACKUP_FREQUENCIES)],
+            'backup_time' => ['required', 'string', 'regex:/^(?:[01]\d|2[0-3]):[0-5]\d$/'],
+            'backup_day_of_week' => ['required', 'integer', 'between:0,6'],
+            'backup_day_of_month' => ['required', 'integer', 'between:1,28'],
             'verify_time' => ['required', 'string', 'regex:/^(?:[01]\d|2[0-3]):[0-5]\d$/'],
         ], [
-            'db_frequency.in' => 'Frekuensi cadangan basis data tidak valid.',
-            'db_time.regex' => 'Format jam cadangan basis data harus HH:MM (00:00–23:59).',
-            'db_day_of_week.between' => 'Hari cadangan basis data harus antara Minggu hingga Sabtu.',
-            'full_frequency.in' => 'Frekuensi cadangan lengkap tidak valid.',
-            'full_time.regex' => 'Format jam cadangan lengkap harus HH:MM (00:00–23:59).',
-            'full_day_of_week.between' => 'Hari cadangan lengkap harus antara Minggu hingga Sabtu.',
-            'full_day_of_month.between' => 'Tanggal cadangan bulanan harus antara 1 hingga 28.',
+            'backup_frequency.in' => 'Frekuensi cadangan otomatis tidak valid.',
+            'backup_time.regex' => 'Format jam cadangan otomatis harus HH:MM (00:00–23:59).',
+            'backup_day_of_week.between' => 'Hari cadangan otomatis harus antara Minggu hingga Sabtu.',
+            'backup_day_of_month.between' => 'Tanggal cadangan bulanan harus antara 1 hingga 28.',
             'verify_time.regex' => 'Format jam verifikasi otomatis harus HH:MM (00:00–23:59).',
         ]);
 
         $this->backupScheduleService->saveSchedule([
             'auto_prune' => $request->boolean('auto_prune'),
-            'db' => [
-                'enabled' => $request->boolean('db_enabled'),
-                'frequency' => $validated['db_frequency'],
-                'time' => $validated['db_time'],
-                'day_of_week' => (int) $validated['db_day_of_week'],
-            ],
-            'full' => [
-                'enabled' => $request->boolean('full_enabled'),
-                'frequency' => $validated['full_frequency'],
-                'time' => $validated['full_time'],
-                'day_of_week' => (int) $validated['full_day_of_week'],
-                'day_of_month' => (int) $validated['full_day_of_month'],
+            'backup' => [
+                'enabled' => true,
+                'frequency' => $validated['backup_frequency'],
+                'time' => $validated['backup_time'],
+                'day_of_week' => (int) $validated['backup_day_of_week'],
+                'day_of_month' => (int) $validated['backup_day_of_month'],
             ],
             'verify' => [
-                'enabled' => $request->boolean('verify_enabled'),
+                'enabled' => true,
                 'time' => $validated['verify_time'],
             ],
         ], $request->user());
@@ -316,7 +293,7 @@ class BackupController extends Controller
         $updatedView = $this->backupScheduleService->getScheduleViewData();
         ActivityLogger::record(
             action: 'backup.schedule_updated',
-            description: "Memperbarui jadwal backup otomatis — Basis Data: {$updatedView['db']['summary']}; Lengkap: {$updatedView['full']['summary']}; Verifikasi: {$updatedView['verify']['summary']}.",
+            description: "Memperbarui jadwal backup otomatis — Cadangan: {$updatedView['backup']['summary']}; Verifikasi: {$updatedView['verify']['summary']}.",
             subject: null,
             actor: $request->user(),
             request: $request,

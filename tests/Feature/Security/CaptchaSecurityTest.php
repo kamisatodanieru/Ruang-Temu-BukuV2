@@ -25,7 +25,7 @@ class CaptchaSecurityTest extends TestCase
     /**
      * @return array{0: TestResponse, 1: string}
      */
-    private function fetchCaptchaAndCaptureCode(string $context): array
+    private function fetchCaptchaAndCaptureCode(string $context, ?string $token = null): array
     {
         $capturedCode = null;
         $realService = new CaptchaService;
@@ -34,15 +34,20 @@ class CaptchaSecurityTest extends TestCase
         {
             public function __construct(private ?string &$captured, private CaptchaService $inner) {}
 
-            public function generate(Request $request, string $context): string
+            public function generate(Request $request, string $context, ?string $token = null): string
             {
-                $this->captured = $this->inner->generate($request, $context);
+                $this->captured = $this->inner->generate($request, $context, $token);
 
                 return $this->captured;
             }
         });
 
-        $response = $this->get(route('captcha.image', ['context' => $context]));
+        $params = ['context' => $context];
+        if ($token !== null) {
+            $params['token'] = $token;
+        }
+
+        $response = $this->get(route('captcha.image', $params));
 
         return [$response, (string) $capturedCode];
     }
@@ -51,15 +56,19 @@ class CaptchaSecurityTest extends TestCase
     {
         $loginRes = $this->get(route('login'));
         $loginRes->assertOk();
+        $this->assertStringContainsString('no-store', (string) $loginRes->headers->get('Cache-Control'));
         $loginRes->assertSee('id="captcha-image-login"', false);
         $loginRes->assertSee('data-captcha-refresh="captcha-image-login"', false);
         $loginRes->assertSee('name="captcha"', false);
+        $loginRes->assertSee('name="captcha_token"', false);
 
         $registerRes = $this->get(route('register'));
         $registerRes->assertOk();
+        $this->assertStringContainsString('no-store', (string) $registerRes->headers->get('Cache-Control'));
         $registerRes->assertSee('id="captcha-image-register"', false);
         $registerRes->assertSee('data-captcha-refresh="captcha-image-register"', false);
         $registerRes->assertSee('name="captcha"', false);
+        $registerRes->assertSee('name="captcha_token"', false);
     }
 
     public function test_captcha_endpoint_returns_valid_non_cacheable_png_and_rejects_invalid_context(): void
@@ -246,5 +255,82 @@ class CaptchaSecurityTest extends TestCase
         }
 
         $this->get(route('captcha.image', ['context' => 'login']))->assertStatus(429);
+    }
+
+    public function test_captcha_excludes_visually_ambiguous_characters(): void
+    {
+        for ($i = 0; $i < 20; $i++) {
+            [$res, $code] = $this->fetchCaptchaAndCaptureCode('login', "sample{$i}");
+
+            $res->assertOk();
+            $this->assertDoesNotMatchRegularExpression('/[01OoIiLlBSZbfn]/', $code);
+            $this->assertMatchesRegularExpression('/[2-9]/', $code);
+            $this->assertMatchesRegularExpression('/[A-Z]/', $code);
+            $this->assertMatchesRegularExpression('/[a-z]/', $code);
+        }
+    }
+
+    public function test_multi_tab_captcha_tokens_are_isolated_single_use_and_capped(): void
+    {
+        $user = User::factory()->anggota()->create([
+            'email' => 'multitab.captcha@example.com',
+            'password' => 'CorrectPassphrase123!',
+        ]);
+
+        // Tab 1 dan Tab 2 masing-masing memuat gambar CAPTCHA dengan token berbeda
+        [$_, $codeTab1] = $this->fetchCaptchaAndCaptureCode('login', 'tab1token');
+        [$_, $codeTab2] = $this->fetchCaptchaAndCaptureCode('login', 'tab2token');
+
+        // Kode milik Tab 1 tidak boleh dipakai dengan token milik Tab 2 (dan langsung menghanguskan Tab 2)
+        $this->from(route('login'))
+            ->post(route('login'), [
+                'email' => $user->email,
+                'password' => 'CorrectPassphrase123!',
+                'captcha' => $codeTab1,
+                'captcha_token' => 'tab2token',
+            ])
+            ->assertRedirect(route('login'))
+            ->assertSessionHasErrors('captcha');
+        $this->assertGuest();
+
+        // Token Tab 2 sudah hangus akibat kegagalan di atas
+        $this->from(route('login'))
+            ->post(route('login'), [
+                'email' => $user->email,
+                'password' => 'CorrectPassphrase123!',
+                'captcha' => $codeTab2,
+                'captcha_token' => 'tab2token',
+            ])
+            ->assertRedirect(route('login'))
+            ->assertSessionHasErrors('captcha');
+        $this->assertGuest();
+
+        // Tab 1 tetap valid dan tidak tertimpa oleh Tab 2
+        $this->post(route('login'), [
+            'email' => $user->email,
+            'password' => 'CorrectPassphrase123!',
+            'captcha' => $codeTab1,
+            'captcha_token' => 'tab1token',
+        ])->assertRedirect(route('dashboard'));
+        $this->assertAuthenticatedAs($user);
+
+        $this->post(route('logout'));
+
+        // Batas maksimal 3 token aktif: token ke-4 menggusur token ke-1
+        [$_, $codeCap1] = $this->fetchCaptchaAndCaptureCode('login', 'cap1');
+        $this->fetchCaptchaAndCaptureCode('login', 'cap2');
+        $this->fetchCaptchaAndCaptureCode('login', 'cap3');
+        $this->fetchCaptchaAndCaptureCode('login', 'cap4');
+
+        $this->from(route('login'))
+            ->post(route('login'), [
+                'email' => $user->email,
+                'password' => 'CorrectPassphrase123!',
+                'captcha' => $codeCap1,
+                'captcha_token' => 'cap1',
+            ])
+            ->assertRedirect(route('login'))
+            ->assertSessionHasErrors('captcha');
+        $this->assertGuest();
     }
 }

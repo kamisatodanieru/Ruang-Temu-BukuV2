@@ -14,6 +14,8 @@ return [
 
     'loan_duration_days' => (int) env('LIBRARY_LOAN_DURATION_DAYS', 7),
 
+    'pending_expire_hours' => max(1, (int) env('LIBRARY_PENDING_EXPIRE_HOURS', 24)),
+
     'fine_per_day' => (int) env('LIBRARY_FINE_PER_DAY', 1000),
 
     /*
@@ -38,16 +40,10 @@ return [
         'schedule_disk' => env('BACKUP_SCHEDULE_DISK', 'local'),
         'schedule' => [
             'auto_prune' => true,
-            'db' => [
+            'backup' => [
                 'enabled' => true,
                 'frequency' => 'daily',
                 'time' => '02:00',
-                'day_of_week' => 0,
-            ],
-            'full' => [
-                'enabled' => true,
-                'frequency' => 'weekly',
-                'time' => '03:00',
                 'day_of_week' => 0,
                 'day_of_month' => 1,
             ],

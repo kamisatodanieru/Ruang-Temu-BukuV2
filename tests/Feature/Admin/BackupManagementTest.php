@@ -83,9 +83,7 @@ class BackupManagementTest extends TestCase
             'created_at' => now(),
         ]);
 
-        $response = $this->actingAs($admin)->post(route('admin.backups.store'), [
-            'type' => 'full',
-        ]);
+        $response = $this->actingAs($admin)->post(route('admin.backups.store'));
 
         $response->assertRedirect(route('admin.backups.index'));
         $response->assertSessionHas('success');
@@ -453,20 +451,25 @@ class BackupManagementTest extends TestCase
         $indexRes = $this->actingAs($admin)->get(route('admin.backups.index'));
         $indexRes->assertOk();
         $indexRes->assertSee('Pengaturan Jadwal Otomatis');
-        $indexRes->assertSee('2 Jadwal Aktif');
+        $indexRes->assertSee('Buat Cadangan');
+        $indexRes->assertSee('Wajib Aktif');
+        $indexRes->assertDontSee('Basis Data Saja');
+        $indexRes->assertDontSee('Cadangan Lengkap');
+        $indexRes->assertDontSee('php artisan schedule:work');
+        $indexRes->assertDontSee('name="db_enabled"', false);
+        $indexRes->assertDontSee('name="full_enabled"', false);
+        $indexRes->assertDontSee('name="verify_enabled"', false);
 
         $updateRes = $this->actingAs($admin)->put(route('admin.backups.schedule.update'), [
-            'db_enabled' => '1',
-            'db_frequency' => 'twice_daily',
-            'db_time' => '04:15',
-            'db_day_of_week' => 2,
-            'full_enabled' => '1',
-            'full_frequency' => 'monthly',
-            'full_time' => '01:45',
-            'full_day_of_week' => 0,
-            'full_day_of_month' => 15,
+            // Meski mencoba mengirim false / mengosongkan flag enabled, jadwal backup & verifikasi tetap wajib aktif
+            'backup_enabled' => '0',
+            'backup_frequency' => 'monthly',
+            'backup_time' => '01:45',
+            'backup_day_of_week' => 2,
+            'backup_day_of_month' => 15,
+            'verify_enabled' => '0',
             'verify_time' => '05:00',
-            // verify_enabled & auto_prune sengaja tidak dikirim (false)
+            // auto_prune sengaja tidak dikirim (false)
         ]);
 
         $updateRes->assertRedirect(route('admin.backups.index'));
@@ -482,12 +485,11 @@ class BackupManagementTest extends TestCase
         $events = $customSchedule->events();
 
         $this->assertCount(2, $events);
-        $this->assertSame('15 4,16 * * *', $events[0]->expression);
-        $this->assertStringContainsString('app:backup --type=db', (string) $events[0]->command);
+        $this->assertSame('45 1 15 * *', $events[0]->expression);
+        $this->assertStringContainsString('app:backup --type=full', (string) $events[0]->command);
         $this->assertStringNotContainsString('--prune', (string) $events[0]->command);
-        $this->assertSame('45 1 15 * *', $events[1]->expression);
-        $this->assertStringContainsString('app:backup --type=full', (string) $events[1]->command);
-        $this->assertStringNotContainsString('--prune', (string) $events[1]->command);
+        $this->assertSame('0 5 * * *', $events[1]->expression);
+        $this->assertStringContainsString('app:backup-verify', (string) $events[1]->command);
 
         $resetRes = $this->actingAs($admin)->delete(route('admin.backups.schedule.reset'));
         $resetRes->assertRedirect(route('admin.backups.index'));
@@ -502,13 +504,11 @@ class BackupManagementTest extends TestCase
         $scheduleService->registerSchedule($defaultSchedule);
         $defaultEvents = $defaultSchedule->events();
 
-        $this->assertCount(3, $defaultEvents);
+        $this->assertCount(2, $defaultEvents);
         $this->assertSame('0 2 * * *', $defaultEvents[0]->expression);
-        $this->assertStringContainsString('app:backup --type=db --prune', (string) $defaultEvents[0]->command);
+        $this->assertStringContainsString('app:backup --type=full --prune', (string) $defaultEvents[0]->command);
         $this->assertSame('30 2 * * *', $defaultEvents[1]->expression);
         $this->assertStringContainsString('app:backup-verify', (string) $defaultEvents[1]->command);
-        $this->assertSame('0 3 * * 0', $defaultEvents[2]->expression);
-        $this->assertStringContainsString('app:backup --type=full --prune', (string) $defaultEvents[2]->command);
     }
 
     public function test_tampered_backup_schedule_signature_falls_back_to_defaults_and_invalid_schedule_inputs_are_rejected(): void
@@ -518,35 +518,31 @@ class BackupManagementTest extends TestCase
 
         $scheduleService->saveSchedule([
             'auto_prune' => true,
-            'db' => ['enabled' => true, 'frequency' => 'daily', 'time' => '06:30', 'day_of_week' => 0],
-            'full' => ['enabled' => true, 'frequency' => 'weekly', 'time' => '03:00', 'day_of_week' => 0, 'day_of_month' => 1],
+            'backup' => ['enabled' => true, 'frequency' => 'daily', 'time' => '06:30', 'day_of_week' => 0, 'day_of_month' => 1],
             'verify' => ['enabled' => true, 'time' => '02:30'],
         ], $admin);
 
-        $this->assertSame('06:30', $scheduleService->getSchedule()['db']['time']);
+        $this->assertSame('06:30', $scheduleService->getSchedule()['backup']['time']);
 
         // Manipulasi isi berkas backup_schedule.json tanpa memperbarui tanda tangan HMAC
         $decoded = json_decode((string) Storage::disk('local')->get('backup_schedule.json'), true);
-        $decoded['db']['time'] = '23:59';
+        $decoded['backup']['time'] = '23:59';
         Storage::disk('local')->put('backup_schedule.json', (string) json_encode($decoded));
 
-        $this->assertSame('02:00', $scheduleService->getSchedule()['db']['time']);
+        $this->assertSame('02:00', $scheduleService->getSchedule()['backup']['time']);
 
         // Input tidak valid harus ditolak oleh validasi whitelist
         $invalidRes = $this->actingAs($admin)
             ->from(route('admin.backups.index'))
             ->put(route('admin.backups.schedule.update'), [
-                'db_frequency' => 'every_minute',
-                'db_time' => '99:99',
-                'db_day_of_week' => 0,
-                'full_frequency' => 'monthly',
-                'full_time' => '03:00',
-                'full_day_of_week' => 0,
-                'full_day_of_month' => 31,
+                'backup_frequency' => 'every_minute',
+                'backup_time' => '99:99',
+                'backup_day_of_week' => 0,
+                'backup_day_of_month' => 31,
                 'verify_time' => '02:30',
             ]);
 
         $invalidRes->assertRedirect(route('admin.backups.index'));
-        $invalidRes->assertSessionHasErrors(['db_frequency', 'db_time', 'full_day_of_month']);
+        $invalidRes->assertSessionHasErrors(['backup_frequency', 'backup_time', 'backup_day_of_month']);
     }
 }

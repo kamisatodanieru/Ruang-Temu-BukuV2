@@ -122,20 +122,105 @@ function closeConfirmModal() {
     }, 260);
 }
 
-function refreshCaptcha(btn) {
-    const imgId = btn.dataset.captchaRefresh;
-    const baseUrl = btn.dataset.captchaBaseUrl;
-    const img = imgId ? document.getElementById(imgId) : null;
+function setCaptchaNotice(img, message) {
+    const noticeId = img?.dataset?.captchaNotice;
+    if (!noticeId) return;
+    const noticeEl = document.getElementById(noticeId);
+    if (!noticeEl) return;
+
+    if (message) {
+        noticeEl.textContent = message;
+        noticeEl.classList.remove('hidden');
+    } else {
+        noticeEl.textContent = '';
+        noticeEl.classList.add('hidden');
+    }
+}
+
+function reloadCaptchaImage(img, { focusInput = false, notice = '' } = {}) {
+    const baseUrl = img?.dataset?.captchaBaseUrl;
     if (!img || !baseUrl) return;
 
     const separator = baseUrl.includes('?') ? '&' : '?';
+    img.dataset.captchaPendingNotice = notice;
+    img.dataset.captchaLoadedAt = String(Date.now());
     img.src = `${baseUrl}${separator}t=${Date.now()}`;
 
     const input = document.getElementById('captcha');
     if (input) {
         input.value = '';
-        input.focus();
+        if (focusInput) {
+            input.focus();
+        }
     }
+}
+
+function refreshCaptcha(btn) {
+    const imgId = btn.dataset.captchaRefresh;
+    const img = imgId ? document.getElementById(imgId) : null;
+    if (!img) return;
+
+    if (btn.dataset.captchaBaseUrl && !img.dataset.captchaBaseUrl) {
+        img.dataset.captchaBaseUrl = btn.dataset.captchaBaseUrl;
+    }
+
+    setCaptchaNotice(img, '');
+    reloadCaptchaImage(img, { focusInput: true });
+}
+
+function initCaptchaGuards() {
+    const captchaImages = Array.from(document.querySelectorAll('img[data-captcha-base-url]'));
+    if (captchaImages.length === 0) return;
+
+    captchaImages.forEach((img) => {
+        img.dataset.captchaLoadedAt = String(Date.now());
+
+        img.addEventListener('load', () => {
+            img.dataset.captchaLoadedAt = String(Date.now());
+            const pendingNotice = img.dataset.captchaPendingNotice || '';
+            img.dataset.captchaPendingNotice = '';
+            setCaptchaNotice(img, pendingNotice);
+        });
+
+        img.addEventListener('error', () => {
+            img.dataset.captchaPendingNotice = '';
+            setCaptchaNotice(
+                img,
+                'Gambar kode keamanan gagal dimuat (atau batas muat ulang tercapai). Tunggu sebentar lalu klik Ganti.'
+            );
+        });
+    });
+
+    const refreshIfExpired = () => {
+        if (document.visibilityState === 'hidden') return;
+        const now = Date.now();
+        captchaImages.forEach((img) => {
+            const ttlSeconds = Number.parseInt(img.dataset.captchaTtl || '300', 10);
+            const loadedAt = Number.parseInt(img.dataset.captchaLoadedAt || '0', 10);
+            const maxAgeMs = Math.max(15, ttlSeconds - 15) * 1000;
+
+            if (loadedAt > 0 && now - loadedAt >= maxAgeMs) {
+                reloadCaptchaImage(img, {
+                    focusInput: false,
+                    notice: 'Kode keamanan diperbarui otomatis karena batas waktu tercapai.',
+                });
+            }
+        });
+    };
+
+    window.addEventListener('pageshow', (event) => {
+        if (event.persisted) {
+            captchaImages.forEach((img) => {
+                reloadCaptchaImage(img, {
+                    focusInput: false,
+                    notice: 'Kode keamanan diperbarui otomatis.',
+                });
+            });
+        }
+    });
+
+    document.addEventListener('visibilitychange', refreshIfExpired);
+    window.addEventListener('focus', refreshIfExpired);
 }
 
 function copyTextToClipboard(btn) {
@@ -225,26 +310,21 @@ document.addEventListener('click', (event) => {
 });
 
 function syncBackupScheduleFields() {
-    const dbSelect = document.querySelector('select[data-schedule-frequency="db"]');
-    const dbWeekly = document.querySelector('[data-schedule-field="db-weekly"]');
-    if (dbSelect && dbWeekly) {
-        dbWeekly.classList.toggle('hidden', dbSelect.value !== 'weekly');
-    }
-
-    const fullSelect = document.querySelector('select[data-schedule-frequency="full"]');
-    const fullWeekly = document.querySelector('[data-schedule-field="full-weekly"]');
-    const fullMonthly = document.querySelector('[data-schedule-field="full-monthly"]');
-    if (fullSelect) {
-        if (fullWeekly) {
-            fullWeekly.classList.toggle('hidden', fullSelect.value !== 'weekly');
+    const backupSelect = document.querySelector('select[data-schedule-frequency="backup"]');
+    const backupWeekly = document.querySelector('[data-schedule-field="backup-weekly"]');
+    const backupMonthly = document.querySelector('[data-schedule-field="backup-monthly"]');
+    if (backupSelect) {
+        if (backupWeekly) {
+            backupWeekly.classList.toggle('hidden', backupSelect.value !== 'weekly');
         }
-        if (fullMonthly) {
-            fullMonthly.classList.toggle('hidden', fullSelect.value !== 'monthly');
+        if (backupMonthly) {
+            backupMonthly.classList.toggle('hidden', backupSelect.value !== 'monthly');
         }
     }
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    initCaptchaGuards();
     syncBackupScheduleFields();
     document.querySelectorAll('select[data-schedule-frequency]').forEach((selectEl) => {
         selectEl.addEventListener('change', syncBackupScheduleFields);
