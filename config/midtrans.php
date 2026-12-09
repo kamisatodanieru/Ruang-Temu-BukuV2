@@ -16,4 +16,8 @@ return [
     'is_production' => (bool) env('MIDTRANS_IS_PRODUCTION', false),
     'is_sanitized' => (bool) env('MIDTRANS_IS_SANITIZED', true),
     'is_3ds' => (bool) env('MIDTRANS_IS_3DS', true),
+    'enabled_payments' => array_values(array_filter(array_map(
+        static fn (string $channel): string => trim($channel),
+        explode(',', (string) env('MIDTRANS_ENABLED_PAYMENTS', 'other_qris'))
+    ))),
 ];

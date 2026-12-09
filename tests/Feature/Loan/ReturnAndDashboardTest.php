@@ -30,7 +30,7 @@ class ReturnAndDashboardTest extends TestCase
             'available_stock' => 3,
         ]);
 
-        $loan = Loan::factory()->borrowed()->create([
+        $loan = Loan::factory()->returnPending()->create([
             'member_id' => $member->id,
             'book_id' => $book->id,
         ]);
@@ -84,18 +84,46 @@ class ReturnAndDashboardTest extends TestCase
         $this->assertSame(2, $book->fresh()->available_stock);
     }
 
+    public function test_petugas_cannot_confirm_return_before_member_requests_return(): void
+    {
+        $petugas = User::factory()->petugas()->create();
+        $member = User::factory()->anggota()->create();
+        $book = Book::factory()->create([
+            'total_stock' => 3,
+            'available_stock' => 2,
+        ]);
+
+        $borrowedLoan = Loan::factory()->borrowed()->create([
+            'member_id' => $member->id,
+            'book_id' => $book->id,
+        ]);
+
+        $showRes = $this->actingAs($petugas)->get(route('staff.loans.show', $borrowedLoan));
+        $showRes->assertOk();
+        $showRes->assertDontSee('Konfirmasi Langsung');
+
+        $res = $this->actingAs($petugas)
+            ->from(route('staff.loans.show', $borrowedLoan))
+            ->patch(route('staff.loans.return', $borrowedLoan));
+
+        $res->assertSessionHasErrors('loan');
+        $this->assertSame(LoanStatus::Borrowed, $borrowedLoan->fresh()->status);
+        $this->assertNull($borrowedLoan->fresh()->returned_at);
+        $this->assertSame(2, $book->fresh()->available_stock);
+    }
+
     public function test_petugas_can_process_return_even_when_member_account_is_inactive(): void
     {
         $petugas = User::factory()->petugas()->create();
         $member = User::factory()->anggota()->create();
         $book = Book::factory()->create(['total_stock' => 2, 'available_stock' => 1]);
 
-        $loan = Loan::factory()->borrowed()->create([
+        $loan = Loan::factory()->returnPending()->create([
             'member_id' => $member->id,
             'book_id' => $book->id,
         ]);
 
-        // Akun anggota dinonaktifkan saat masih meminjam buku
+        // Akun anggota dinonaktifkan sebelum petugas menyelesaikan konfirmasi ReturnPending
         $member->status = UserStatus::Inactive;
         $member->save();
 
@@ -225,7 +253,7 @@ class ReturnAndDashboardTest extends TestCase
         $this->assertSame(LoanStatus::Pending, $loan->fresh()->status);
     }
 
-    public function test_staff_returns_filter_includes_return_pending_and_borrowed_and_shows_live_overdue_estimate(): void
+    public function test_staff_returns_filter_shows_only_return_pending_and_detail_shows_live_overdue_estimate(): void
     {
         $petugas = User::factory()->petugas()->create();
         $member = User::factory()->anggota()->create();
@@ -254,10 +282,11 @@ class ReturnAndDashboardTest extends TestCase
             'book_id' => $bookPendingApproval->id,
         ]);
 
-        // Filter menu Pengembalian (?status=returns) menampilkan ReturnPending (urutan atas) sekaligus Borrowed, tanpa Pending
+        // Filter menu Pengembalian (?status=returns) hanya menampilkan ReturnPending (full-online), tanpa Borrowed maupun Pending
         $resReturns = $this->actingAs($petugas)->get(route('staff.loans.index', ['status' => 'returns']));
         $resReturns->assertOk();
-        $resReturns->assertSeeInOrder(['Buku Diajukan Kembali', 'Buku Masih Dipinjam']);
+        $resReturns->assertSee('Buku Diajukan Kembali');
+        $resReturns->assertDontSee('Buku Masih Dipinjam');
         $resReturns->assertDontSee('Buku Baru Diajukan');
 
         // Halaman detail staf langsung menampilkan estimasi denda 4 hari (Rp 4.000) walau anggota belum membuka halaman detail

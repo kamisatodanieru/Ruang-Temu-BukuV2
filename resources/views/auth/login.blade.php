@@ -38,7 +38,9 @@
 
         <div class="flex items-center">
             <input id="remember" name="remember" type="checkbox" class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
-            <label for="remember" class="ml-2 block text-sm text-slate-600">Ingat saya</label>
+            <label for="remember" class="ml-2 block text-sm text-slate-600">
+                Ingat saya <span class="text-xs text-slate-400">(khusus Anggota)</span>
+            </label>
         </div>
 
         <button type="submit" class="w-full flex justify-center py-2.5 px-4 rounded-xl shadow-sm text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition">

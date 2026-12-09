@@ -230,4 +230,36 @@ class BookManagementTest extends TestCase
         $response->assertRedirect(route('admin.books.create'));
         $response->assertSessionHasErrors(['tags']);
     }
+
+    public function test_invalid_isbn_format_is_rejected_while_valid_isbn_is_accepted(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $category = Category::factory()->create();
+
+        $badRes = $this->actingAs($admin)->from(route('admin.books.create'))->post(route('admin.books.store'), [
+            'category_id' => $category->id,
+            'title' => 'Buku ISBN Tidak Valid',
+            'author' => 'Penulis',
+            'isbn' => '<script>alert(1)</script>',
+            'total_stock' => 2,
+        ]);
+
+        $badRes->assertRedirect(route('admin.books.create'));
+        $badRes->assertSessionHasErrors('isbn');
+        $this->assertDatabaseMissing('books', ['title' => 'Buku ISBN Tidak Valid']);
+
+        $okRes = $this->actingAs($admin)->post(route('admin.books.store'), [
+            'category_id' => $category->id,
+            'title' => 'Buku ISBN Valid',
+            'author' => 'Penulis',
+            'isbn' => '0-306-40615-X',
+            'total_stock' => 2,
+        ]);
+
+        $okRes->assertRedirect(route('admin.books.index'));
+        $this->assertDatabaseHas('books', [
+            'title' => 'Buku ISBN Valid',
+            'isbn' => '0-306-40615-X',
+        ]);
+    }
 }

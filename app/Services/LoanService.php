@@ -103,7 +103,7 @@ class LoanService
     }
 
     /**
-     * Setujui permintaan peminjaman oleh Petugas/Admin.
+     * Setujui permintaan peminjaman oleh Petugas.
      * Sesuai PRD 4.4: Urutan locking konsisten (Loan -> User -> Book),
      * validasi ulang seluruh syarat bisnis, kurangi available_stock 1, ubah status menjadi borrowed.
      *
@@ -399,9 +399,8 @@ class LoanService
     }
 
     /**
-     * Konfirmasi pengembalian buku oleh Petugas/Admin.
-     * Dapat mengonfirmasi status ReturnPending (pengajuan pengembalian dari anggota)
-     * ataupun status Borrowed (pengembalian langsung saat serah fisik di loket).
+     * Konfirmasi pengembalian buku oleh Petugas.
+     * Alur full-online: wajib diawali pengajuan pengembalian oleh anggota (status ReturnPending).
      *
      * @throws ValidationException
      */
@@ -421,9 +420,9 @@ class LoanService
             // 1. Kunci baris Loan
             $lockedLoan = Loan::query()->whereKey($loan->id)->lockForUpdate()->firstOrFail();
 
-            if (! in_array($lockedLoan->status, [LoanStatus::Borrowed, LoanStatus::ReturnPending], true) || $lockedLoan->returned_at !== null) {
+            if ($lockedLoan->status !== LoanStatus::ReturnPending || $lockedLoan->returned_at !== null) {
                 throw ValidationException::withMessages([
-                    'loan' => 'Transaksi ini tidak dalam status sedang dipinjam/menunggu pengembalian atau sudah dikonfirmasi kembali sebelumnya.',
+                    'loan' => 'Pengembalian hanya dapat dikonfirmasi setelah anggota mengajukan pengembalian melalui sistem.',
                 ]);
             }
 

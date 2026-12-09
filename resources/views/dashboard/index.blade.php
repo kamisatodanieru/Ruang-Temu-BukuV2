@@ -103,8 +103,8 @@
                 <div class="rtb-reveal rtb-stagger-7 rtb-card rounded-2xl overflow-hidden">
                     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                         <h3 class="font-serif text-base font-semibold text-slate-900">Transaksi Peminjaman Terbaru</h3>
-                        <a href="{{ route('staff.loans.index') }}" class="text-xs font-semibold text-indigo-600 hover:text-indigo-500">
-                            Lihat Semua &rarr;
+                        <a href="{{ route('admin.reports.index') }}" class="text-xs font-semibold text-indigo-600 hover:text-indigo-500">
+                            Lihat Laporan &rarr;
                         </a>
                     </div>
                     <div class="divide-y divide-slate-200">
@@ -120,7 +120,7 @@
                                     @else
                                         <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-800">{{ $loan->status->label() }}</span>
                                     @endif
-                                    <a href="{{ route('staff.loans.show', $loan) }}" class="text-xs font-semibold text-indigo-600 hover:text-indigo-500">Detail</a>
+                                    <a href="{{ route('admin.reports.index', ['search' => $loan->member?->email ?? $loan->book?->title]) }}" class="text-xs font-semibold text-indigo-600 hover:text-indigo-500">Laporan</a>
                                 </div>
                             </div>
                         @empty

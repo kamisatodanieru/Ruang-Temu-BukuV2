@@ -8,21 +8,21 @@ use App\Models\User;
 class LoanPolicy
 {
     /**
-     * Admin dan Petugas dapat melihat daftar seluruh transaksi;
-     * Anggota hanya dapat melihat daftar miliknya sendiri melalui endpoint khusus anggota.
+     * Hanya Petugas yang dapat melihat dan mengelola daftar transaksi pelayanan;
+     * Admin memantau transaksi secara read-only melalui Dashboard dan Laporan (Segregation of Duties).
      */
     public function viewAny(User $actor): bool
     {
-        return $actor->isAdmin() || $actor->isPetugas();
+        return $actor->isPetugas();
     }
 
     /**
      * Pemeriksaan kepemilikan (ownership check) untuk mencegah IDOR:
-     * Anggota hanya boleh melihat transaksi miliknya sendiri.
+     * Petugas pelayanan dapat melihat detail transaksi, sedangkan Anggota hanya transaksi miliknya sendiri.
      */
     public function view(User $actor, Loan $loan): bool
     {
-        if ($actor->isAdmin() || $actor->isPetugas()) {
+        if ($actor->isPetugas()) {
             return true;
         }
 
@@ -55,26 +55,26 @@ class LoanPolicy
     }
 
     /**
-     * Hanya Petugas atau Admin yang dapat menyetujui request peminjaman.
+     * Hanya Petugas yang dapat menyetujui request peminjaman.
      */
     public function approve(User $actor, Loan $loan): bool
     {
-        return $actor->isAdmin() || $actor->isPetugas();
+        return $actor->isPetugas();
     }
 
     /**
-     * Hanya Petugas atau Admin yang dapat menolak request peminjaman.
+     * Hanya Petugas yang dapat menolak request peminjaman.
      */
     public function reject(User $actor, Loan $loan): bool
     {
-        return $actor->isAdmin() || $actor->isPetugas();
+        return $actor->isPetugas();
     }
 
     /**
-     * Hanya Petugas atau Admin yang dapat mengonfirmasi pengembalian buku.
+     * Hanya Petugas yang dapat mengonfirmasi pengembalian buku.
      */
     public function returnBook(User $actor, Loan $loan): bool
     {
-        return $actor->isAdmin() || $actor->isPetugas();
+        return $actor->isPetugas();
     }
 }

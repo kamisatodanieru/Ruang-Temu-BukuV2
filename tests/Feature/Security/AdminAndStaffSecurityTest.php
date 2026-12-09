@@ -3,14 +3,12 @@
 namespace Tests\Feature\Security;
 
 use App\Enums\FineStatus;
-use App\Enums\PaymentStatus;
 use App\Enums\RoleName;
 use App\Enums\UserStatus;
 use App\Models\Book;
 use App\Models\Category;
 use App\Models\Fine;
 use App\Models\Loan;
-use App\Models\Payment;
 use App\Models\Tag;
 use App\Models\User;
 use App\Services\BackupService;
@@ -19,6 +17,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Tests\TestCase;
@@ -154,23 +153,44 @@ class AdminAndStaffSecurityTest extends TestCase
         $this->assertDatabaseMissing('sessions', ['id' => 'admin-b-active-session']);
     }
 
-    public function test_deactivating_member_with_active_loans_rotates_remember_token_and_shows_warning_note(): void
+    public function test_deactivating_member_with_active_loans_is_blocked_while_member_without_active_loans_succeeds(): void
     {
         $admin = User::factory()->admin()->create();
-        $member = User::factory()->anggota()->create([
-            'remember_token' => 'member-old-remember-token',
+        $memberWithBorrowed = User::factory()->anggota()->create([
+            'remember_token' => 'member-borrowed-token',
         ]);
-        Loan::factory()->borrowed()->create(['member_id' => $member->id]);
+        Loan::factory()->borrowed()->create(['member_id' => $memberWithBorrowed->id]);
 
-        $res = $this->actingAs($admin)->patch(route('admin.users.toggle-status', $member));
-        $res->assertRedirect(route('admin.users.index'));
-        $res->assertSessionHas('success', function (string $msg): bool {
-            return str_contains($msg, 'masih memegang 1 buku aktif');
-        });
+        $blockedRes = $this->actingAs($admin)
+            ->from(route('admin.users.index'))
+            ->patch(route('admin.users.toggle-status', $memberWithBorrowed));
+        $blockedRes->assertSessionHasErrors('user');
+        $this->assertSame(UserStatus::Active, $memberWithBorrowed->fresh()->status);
 
-        $member->refresh();
-        $this->assertSame(UserStatus::Inactive, $member->status);
-        $this->assertNotSame('member-old-remember-token', $member->remember_token);
+        $memberWithReturnPending = User::factory()->anggota()->create();
+        Loan::factory()->returnPending()->create(['member_id' => $memberWithReturnPending->id]);
+
+        $blockedReturnRes = $this->actingAs($admin)
+            ->from(route('admin.users.index'))
+            ->patch(route('admin.users.toggle-status', $memberWithReturnPending));
+        $blockedReturnRes->assertSessionHasErrors('user');
+        $this->assertSame(UserStatus::Active, $memberWithReturnPending->fresh()->status);
+
+        // Anggota yang seluruh pinjamannya sudah kembali dapat dinonaktifkan dan remember_token dirotasi
+        $memberClean = User::factory()->anggota()->create([
+            'remember_token' => 'member-clean-old-token',
+        ]);
+        Loan::factory()->returned()->create(['member_id' => $memberClean->id]);
+
+        $okRes = $this->actingAs($admin)
+            ->from(route('admin.users.index'))
+            ->patch(route('admin.users.toggle-status', $memberClean));
+        $okRes->assertRedirect(route('admin.users.index'));
+        $okRes->assertSessionHas('success');
+
+        $memberClean->refresh();
+        $this->assertSame(UserStatus::Inactive, $memberClean->status);
+        $this->assertNotSame('member-clean-old-token', $memberClean->remember_token);
     }
 
     public function test_backup_service_enforces_fail_closed_encryption_and_controller_logs_failures(): void
@@ -278,106 +298,177 @@ class AdminAndStaffSecurityTest extends TestCase
         $this->assertSame(1, Tag::query()->where('slug', 'pemrograman-web')->count());
     }
 
-    public function test_staff_and_admin_cash_fine_and_admin_only_waiver_authorization_and_state(): void
+    public function test_offline_cash_and_waive_fine_endpoints_and_ui_are_removed(): void
     {
+        $this->assertFalse(Route::has('staff.loans.fines.pay-cash'));
+        $this->assertFalse(Route::has('staff.loans.fines.waive'));
+
         $admin = User::factory()->admin()->create();
         $petugas = User::factory()->petugas()->create();
         $member = User::factory()->anggota()->create();
 
-        $loanForCash = Loan::factory()->returned()->create(['member_id' => $member->id]);
-        $fineForCash = Fine::query()->create([
-            'loan_id' => $loanForCash->id,
+        $loan = Loan::factory()->returned()->create(['member_id' => $member->id]);
+        $fine = Fine::query()->create([
+            'loan_id' => $loan->id,
             'member_id' => $member->id,
             'overdue_days' => 5,
             'fine_per_day' => 1000,
             'total_amount' => 5000,
+            'status' => FineStatus::Unpaid,
         ]);
-        $fineForCash->status = FineStatus::PendingPayment;
-        $fineForCash->save();
 
-        $pendingOnline = new Payment([
-            'order_id' => 'FINE-PENDING-123',
-            'fine_id' => $fineForCash->id,
-            'user_id' => $member->id,
-            'gross_amount' => 5000,
-            'snap_token' => 'snap-123',
+        // Endpoint lama tidak lagi tersedia (404 / 405)
+        $this->actingAs($admin)->patch("/loans/fines/{$fine->id}/pay-cash")->assertStatus(404);
+        $this->actingAs($admin)->patch("/loans/fines/{$fine->id}/waive", ['waived_reason' => 'Coba'])->assertStatus(404);
+
+        // Admin ditolak mengakses rute sirkulasi staf (Segregation of Duties), sedangkan UI Petugas hanya menampilkan info QRIS
+        $this->actingAs($admin)->get(route('staff.loans.show', $loan))->assertForbidden();
+
+        $showRes = $this->actingAs($petugas)->get(route('staff.loans.show', $loan));
+        $showRes->assertOk();
+        $showRes->assertSee('QRIS');
+        $showRes->assertDontSee('Pelunasan Tunai di Loket');
+        $showRes->assertDontSee('Pembebasan Denda (Admin)');
+        $showRes->assertDontSee('Catat Lunas Tunai');
+        $showRes->assertDontSee('Bebaskan Denda');
+    }
+
+    public function test_login_updates_last_login_at_and_dormant_users_are_flagged_and_filterable(): void
+    {
+        config(['library.dormant_days' => 90]);
+
+        $admin = User::factory()->admin()->create([
+            'last_login_at' => now(),
         ]);
-        $pendingOnline->status = PaymentStatus::Pending;
-        $pendingOnline->save();
 
-        // Anggota dilarang mencatat pembayaran tunai atau membebaskan denda
-        $this->actingAs($member)->patch(route('staff.loans.fines.pay-cash', $fineForCash))->assertForbidden();
-        $this->actingAs($member)->patch(route('staff.loans.fines.waive', $fineForCash), [
-            'waived_reason' => 'Coba bebas sendiri',
+        $activeMember = User::factory()->anggota()->create([
+            'name' => 'Anggota Aktif Login',
+            'email' => 'aktif.login@example.com',
+            'password' => 'AnggotaPass12345!',
+            'last_login_at' => null,
+        ]);
+
+        // Login memperbarui kolom last_login_at
+        $this->post(route('login'), [
+            'email' => $activeMember->email,
+            'password' => 'AnggotaPass12345!',
+        ])->assertRedirect(route('dashboard'));
+
+        $activeMember->refresh();
+        $this->assertNotNull($activeMember->last_login_at);
+        $this->assertFalse($activeMember->isDormant(90));
+        $this->post(route('logout'));
+
+        // Akun aktif dengan last_login_at > 90 hari atau never-logged-in > 90 hari tergolong dormant
+        $dormantLoginUser = User::factory()->petugas()->create([
+            'name' => 'Petugas Dormant Lama',
+            'last_login_at' => now()->subDays(95),
+        ]);
+        $dormantNeverUser = User::factory()->anggota()->create([
+            'name' => 'Anggota Belum Pernah Login',
+            'last_login_at' => null,
+            'created_at' => now()->subDays(120),
+        ]);
+        // Akun inactive tidak dianggap stale enabled / dormant
+        User::factory()->petugas()->inactive()->create([
+            'name' => 'Petugas Nonaktif Lama',
+            'last_login_at' => now()->subDays(200),
+        ]);
+
+        $this->assertTrue($dormantLoginUser->isDormant(90));
+        $this->assertTrue($dormantNeverUser->isDormant(90));
+
+        $dormantListRes = $this->actingAs($admin)->get(route('admin.users.index', ['audit' => 'dormant']));
+        $dormantListRes->assertOk();
+        $dormantListRes->assertSee('Petugas Dormant Lama');
+        $dormantListRes->assertSee('Anggota Belum Pernah Login');
+        $dormantListRes->assertDontSee('Anggota Aktif Login');
+        $dormantListRes->assertDontSee('Petugas Nonaktif Lama');
+    }
+
+    public function test_admin_user_access_review_records_audit_trail_enforces_dormant_note_and_blocks_self_review(): void
+    {
+        config(['library.dormant_days' => 90]);
+
+        $admin = User::factory()->admin()->create([
+            'last_login_at' => now(),
+        ]);
+        $petugas = User::factory()->petugas()->create([
+            'name' => 'Petugas Ditinjau',
+            'last_login_at' => now()->subDays(10),
+        ]);
+        $dormantPetugas = User::factory()->petugas()->create([
+            'name' => 'Petugas Dormant',
+            'last_login_at' => now()->subDays(110),
+        ]);
+        $memberWithLoan = User::factory()->anggota()->create([
+            'last_login_at' => now()->subDays(5),
+        ]);
+        Loan::factory()->borrowed()->create(['member_id' => $memberWithLoan->id]);
+
+        // Non-admin ditolak & Admin tidak boleh meninjau dirinya sendiri
+        $this->actingAs($petugas)->post(route('admin.users.review', $dormantPetugas), [
+            'decision' => 'retained',
+        ])->assertForbidden();
+        $this->actingAs($admin)->post(route('admin.users.review', $admin), [
+            'decision' => 'retained',
         ])->assertForbidden();
 
-        // Petugas dilarang membebaskan denda (khusus Admin)
-        $this->actingAs($petugas)->patch(route('staff.loans.fines.waive', $fineForCash), [
-            'waived_reason' => 'Alasan oleh petugas',
-        ])->assertForbidden();
+        // Mempertahankan akun dormant tanpa alasan >= 5 karakter ditolak
+        $this->actingAs($admin)
+            ->from(route('admin.users.index'))
+            ->post(route('admin.users.review', $dormantPetugas), [
+                'decision' => 'retained',
+                'note' => 'ok',
+            ])
+            ->assertSessionHasErrors('user');
+        $this->assertNull($dormantPetugas->fresh()->last_reviewed_at);
 
-        // Petugas dapat mencatat pelunasan tunai di loket
-        $cashRes = $this->actingAs($petugas)
-            ->from(route('staff.loans.show', $loanForCash))
-            ->patch(route('staff.loans.fines.pay-cash', $fineForCash), [
-                'note' => 'Dibayar tunai ke petugas meja',
-            ]);
-        $cashRes->assertRedirect(route('staff.loans.show', $loanForCash));
-        $cashRes->assertSessionHas('success');
+        // Mempertahankan akun dormant dengan alasan tercatat berhasil
+        $this->actingAs($admin)
+            ->from(route('admin.users.index'))
+            ->post(route('admin.users.review', $dormantPetugas), [
+                'decision' => 'retained',
+                'note' => 'Sedang tugas belajar semester ini',
+            ])
+            ->assertRedirect(route('admin.users.index'))
+            ->assertSessionHas('success');
 
-        $fineForCash->refresh();
-        $this->assertSame(FineStatus::Paid, $fineForCash->status);
-        $this->assertSame(5000, $fineForCash->paid_amount);
-        $this->assertNotNull($fineForCash->paid_at);
-        $this->assertSame(PaymentStatus::Cancelled, $pendingOnline->fresh()->status);
-        $this->assertDatabaseHas('payments', [
-            'fine_id' => $fineForCash->id,
-            'payment_type' => 'cash',
-            'status' => PaymentStatus::Paid->value,
-            'gross_amount' => 5000,
-        ]);
-        $this->assertDatabaseHas('activity_logs', [
-            'user_id' => $petugas->id,
-            'action' => 'fine.paid_cash',
-        ]);
-
-        // Admin dapat membebaskan denda pinjaman yang sudah dikembalikan dengan alasan valid
-        $loanForWaive = Loan::factory()->returned()->create(['member_id' => $member->id]);
-        $fineForWaive = Fine::query()->create([
-            'loan_id' => $loanForWaive->id,
-            'member_id' => $member->id,
-            'overdue_days' => 3,
-            'fine_per_day' => 1000,
-            'total_amount' => 3000,
-        ]);
-
-        $badWaive = $this->actingAs($admin)
-            ->from(route('staff.loans.show', $loanForWaive))
-            ->patch(route('staff.loans.fines.waive', $fineForWaive), [
-                'waived_reason' => 'abc',
-            ]);
-        $badWaive->assertSessionHasErrors('waived_reason');
-
-        $waiveRes = $this->actingAs($admin)
-            ->from(route('staff.loans.show', $loanForWaive))
-            ->patch(route('staff.loans.fines.waive', $fineForWaive), [
-                'waived_reason' => 'Keringanan darurat kesehatan anggota',
-            ]);
-        $waiveRes->assertRedirect(route('staff.loans.show', $loanForWaive));
-        $waiveRes->assertSessionHas('success');
-
-        $fineForWaive->refresh();
-        $this->assertSame(FineStatus::Waived, $fineForWaive->status);
-        $this->assertSame($admin->id, $fineForWaive->waived_by);
-        $this->assertSame('Keringanan darurat kesehatan anggota', $fineForWaive->waived_reason);
+        $dormantPetugas->refresh();
+        $this->assertNotNull($dormantPetugas->last_reviewed_at);
+        $this->assertSame($admin->id, $dormantPetugas->last_reviewed_by);
+        $this->assertSame('retained', $dormantPetugas->last_review_decision);
+        $this->assertSame('Sedang tugas belajar semester ini', $dormantPetugas->last_review_note);
         $this->assertDatabaseHas('activity_logs', [
             'user_id' => $admin->id,
-            'action' => 'fine.waived',
+            'action' => 'user.access_reviewed',
+            'subject_id' => $dormantPetugas->id,
         ]);
 
-        $showRes = $this->actingAs($admin)->get(route('staff.loans.show', $loanForWaive));
-        $showRes->assertOk();
-        $showRes->assertSee('Keringanan darurat kesehatan anggota');
+        // Menonaktifkan akun dengan pinjaman aktif lewat Tinjau Akses juga diblokir
+        $this->actingAs($admin)
+            ->from(route('admin.users.index'))
+            ->post(route('admin.users.review', $memberWithLoan), [
+                'decision' => 'deactivated',
+                'note' => 'Coba nonaktifkan saat masih pinjam',
+            ])
+            ->assertSessionHasErrors('user');
+        $this->assertSame(UserStatus::Active, $memberWithLoan->fresh()->status);
+
+        // Menonaktifkan petugas tanpa pinjaman lewat Tinjau Akses mencabut status, sesi, dan mencatat review
+        $this->actingAs($admin)
+            ->from(route('admin.users.index'))
+            ->post(route('admin.users.review', $petugas), [
+                'decision' => 'deactivated',
+                'note' => 'Mutasi ke unit lain',
+            ])
+            ->assertRedirect(route('admin.users.index'))
+            ->assertSessionHas('success');
+
+        $petugas->refresh();
+        $this->assertSame(UserStatus::Inactive, $petugas->status);
+        $this->assertSame('deactivated', $petugas->last_review_decision);
+        $this->assertSame($admin->id, $petugas->last_reviewed_by);
     }
 
     public function test_csv_export_includes_fine_columns_and_respects_row_cap(): void

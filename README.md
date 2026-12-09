@@ -9,13 +9,14 @@ Aplikasi pengelolaan operasional perpustakaan fisik berbasis **Laravel 12**, **B
 - **Autentikasi & Pengerasan Keamanan:**
   - Registrasi publik khusus Anggota (penetapan role `anggota` dan status `active` secara otoritatif di server) dengan standar kata sandi **NIST SP 800-63B Rev. 4** (15–64 karakter).
   - **CAPTCHA gambar *mixed-case*** berbasis sesi/token per-formulir pada halaman Login dan Register dengan auto-refresh dan rate limit khusus.
-  - Login dengan *progressive rate limiting* (maks. 3 percobaan gagal per sesi dengan lockout bertingkat: 1 menit, 5 menit, 15 menit, hingga 1 jam), proteksi *password spraying* per-IP, pesan kegagalan generik anti-enumerasi, dan *session regeneration*.
+  - Login dengan *progressive rate limiting* (maks. 3 percobaan gagal per sesi dengan lockout bertingkat: 1 menit, 5 menit, 15 menit, hingga 1 jam), proteksi *password spraying* per-IP, pesan kegagalan generik anti-enumerasi, *session regeneration*, serta proteksi **anti-*session hijacking*** (`AuthenticateSession`, pengikatan sesi ke *User-Agent*, *absolute session timeout*, `Cache-Control: no-store` pada halaman terautentikasi, dan pelarangan *remember-me* untuk `Admin`/`Petugas`).
   - Logout wajib menggunakan metode `POST` dengan invalidasi session & regenerasi CSRF token.
   - Lupa & Reset Password menggunakan token broker Laravel dengan respons generik.
   - Pencabutan sesi aktif otomatis (*mid-session revocation*) apabila akun dinonaktifkan oleh Admin.
   - Header keamanan ketat (`SecurityHeadersMiddleware`): **CSP dengan *per-request nonce* untuk `script-src` dan `style-src` tanpa `'unsafe-inline'`**, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, dan cookie `HttpOnly` / `Secure`.
 - **Role-Based Access Control (RBAC) & Anti-IDOR:**
   - Tiga role: `admin`, `petugas`, dan `anggota` (serta pengunjung `guest` untuk Katalog Publik).
+  - Pemisahan tugas (*Segregation of Duties*): operasional sirkulasi peminjaman dan pengembalian (`/loans`) khusus **`petugas`**, sedangkan **`admin`** berfokus pada tata kelola sistem, katalog, pengguna (*User Access Review*), backup, audit log, dan pemantauan transaksi *read-only* lewat Dashboard dan Laporan.
   - Otorisasi berlapis menggunakan Middleware (`auth`, `active`, `role`) dan Policy (`UserPolicy`, `CategoryPolicy`, `TagPolicy`, `BookPolicy`, `LoanPolicy`, `FinePolicy`, `ActivityLogPolicy`).
   - Pemeriksaan kepemilikan (*ownership check*) ketat pada setiap transaksi dan denda anggota.
 - **Manajemen Katalog & Koleksi:**
@@ -25,15 +26,14 @@ Aplikasi pengelolaan operasional perpustakaan fisik berbasis **Laravel 12**, **B
 - **Sirkulasi Peminjaman, Pengembalian & Auto-Expire:**
   - Pengajuan 1 buku per request dengan kuota maksimal 3 transaksi aktif (`pending` + `borrowed` + `return_pending`), larangan duplikasi buku aktif yang sama, serta blokir otomatis jika memiliki pinjaman *overdue* atau denda belum lunas.
   - **Auto-Expire Permintaan `Pending`:** Permintaan berstatus `pending` yang melewati batas waktu pengambilan (`LIBRARY_PENDING_EXPIRE_HOURS`, default `24` jam) otomatis ditandai **`expired`** (`Kedaluwarsa`) melalui perintah terjadwal `app:expire-pending-loans` maupun *guard* saat approval, tanpa mengubah stok buku dan langsung membebaskan kuota anggota.
-  - Persetujuan (*approval*), penolakan (*rejection* dengan alasan wajib), pembatalan `Pending`, pengajuan pengembalian (`return_pending`), dan konfirmasi pengembalian yang dilindungi `DB::transaction()` serta `lockForUpdate()` dengan urutan *row locking* konsisten.
-- **Denda Keterlambatan & Pembayaran (Midtrans Snap + Loket):**
+  - Persetujuan (*approval*), penolakan (*rejection* dengan alasan wajib), pembatalan `Pending`, pengajuan pengembalian (`return_pending`), dan konfirmasi pengembalian yang wajib diawali pengajuan anggota (*maker–checker* penuh), dilindungi `DB::transaction()` serta `lockForUpdate()` dengan urutan *row locking* konsisten.
+- **Denda Keterlambatan & Pembayaran Full-Online (QRIS via Midtrans Snap):**
   - Perhitungan denda keterlambatan kumulatif (`overdue_days`, `total_amount`, `paid_amount`) berdasarkan tarif `LIBRARY_FINE_PER_DAY`.
-  - Pembayaran denda online melalui **Midtrans Snap** dengan panggilan HTTP di luar DB lock, pembatalan order usang otomatis, sinkronisasi status, dan verifikasi webhook **SHA-512** (`hash_equals`) yang idempoten.
-  - Pencatatan pelunasan denda tunai di loket oleh Petugas/Admin serta pembebasan denda (`waived`) dengan alasan wajib khusus Admin (*segregation of duties*).
-- **Dashboard, Laporan, & Audit Log:**
+  - Pembayaran denda hanya tersedia secara daring melalui **Midtrans Snap (QRIS / `other_qris`)** tanpa opsi pembayaran tunai maupun pembebasan manual, dengan panggilan HTTP di luar DB lock, pembatalan order usang otomatis, sinkronisasi status, dan verifikasi webhook **SHA-512** (`hash_equals`) yang idempoten.
+- **Dashboard, Laporan, Audit Log & User Access Review:**
   - Dashboard aktual spesifik untuk Admin, Petugas, dan Anggota dengan Mode Terang & Gelap (otomatis mode terang saat dicetak).
   - Laporan transaksi dengan filter tanggal/status/pencarian, tampilan *print-friendly*, serta **Export CSV** dengan sanitasi anti-*CSV Formula Injection*.
-  - Jejak audit (*append-only* `activity_logs`) untuk seluruh aktivitas kritis termasuk percobaan login gagal dan auto-expire sistem.
+  - Jejak audit (*append-only* `activity_logs`) untuk seluruh aktivitas kritis termasuk percobaan login gagal, auto-expire sistem, dan **User Access Review** (pelacakan `last_login_at`, deteksi akun *dormant* > 90 hari, dan peninjauan akses berkala di halaman Kelola Pengguna).
 - **Sistem Backup Terenkripsi, Verifikasi 3 Lapis & Scheduler Admin:**
   - Pembuatan arsip backup penuh (`full`: SQL + cover) atau database (`db`) terenkripsi **AES-256** (termasuk `manifest.json`), penyimpanan temporer privat (`storage/app/private/temp`), dan streaming ekspor SQL via `cursor()`.
   - Verifikasi integritas 3 lapis (checksum SHA-256 arsip, verifikasi tanda tangan HMAC manifest, dan validasi hash tiap file internal) termasuk unggah verifikasi arsip eksternal dan unduh file sidecar `.sha256`.
@@ -64,19 +64,20 @@ Aplikasi pengelolaan operasional perpustakaan fisik berbasis **Laravel 12**, **B
    php artisan key:generate
    ```
 3. **Konfigurasi database & layanan di `.env`:**
-   Gunakan akun database dengan hak akses minimum (*least privilege*: `SELECT`, `INSERT`, `UPDATE`, `DELETE`, serta `CREATE`/`ALTER`/`INDEX`/`REFERENCES` saat migrasi):
+   Siapkan akun database dengan prinsip *least privilege* menggunakan [least_privilege_mysql.sql](database/sql/least_privilege_mysql.sql) (`rtb_app` untuk DML runtime dengan `activity_logs` append-only tanpa `UPDATE`/`DELETE`, serta `rtb_migrator` khusus saat `php artisan migrate`):
    ```env
    DB_CONNECTION=mysql
    DB_HOST=127.0.0.1
    DB_PORT=3306
    DB_DATABASE=ruang_temu_bukuv2
-   DB_USERNAME=root
+   DB_USERNAME=rtb_app
    DB_PASSWORD=
 
-   # Midtrans Snap (Sandbox / Production)
+   # Midtrans Snap (Sandbox / Production) — dikunci ke QRIS
    MIDTRANS_SERVER_KEY=
    MIDTRANS_CLIENT_KEY=
    MIDTRANS_IS_PRODUCTION=false
+   MIDTRANS_ENABLED_PAYMENTS=other_qris
 
    # Backup Terenkripsi (wajib diisi pada production)
    BACKUP_ARCHIVE_PASSWORD=
@@ -97,6 +98,8 @@ Kebijakan operasional dikelola secara terpusat di [config/library.php](config/li
 - `LIBRARY_LOAN_DURATION_DAYS` (default: `7` hari sejak disetujui)
 - `LIBRARY_PENDING_EXPIRE_HOURS` (default: `24` jam batas pengambilan sebelum `pending` otomatis menjadi `expired`)
 - `LIBRARY_FINE_PER_DAY` (default: `1000` Rupiah/hari keterlambatan)
+- `LIBRARY_DORMANT_DAYS` (default: `90` hari tidak login sebelum akun ditandai *dormant*)
+- `MIDTRANS_ENABLED_PAYMENTS` (default: `other_qris` untuk mengunci kanal pembayaran QRIS)
 - `CAPTCHA_ENABLED` (default: `true`)
 - `BACKUP_RPO_HOURS`, `BACKUP_RTO_HOURS`, `BACKUP_RETENTION_DAYS`, `BACKUP_MAX_FILES`, `BACKUP_ARCHIVE_PASSWORD`
 

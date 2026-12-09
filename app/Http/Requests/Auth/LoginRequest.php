@@ -181,7 +181,9 @@ class LoginRequest extends FormRequest
             );
         }
 
-        Auth::login($user, $this->boolean('remember'));
+        // Larang cookie "Ingat saya" persisten untuk peran istimewa (Admin & Petugas)
+        $allowRemember = $user->isAnggota() && $this->boolean('remember');
+        Auth::login($user, $allowRemember);
 
         $this->clearRateLimitingState();
         Cache::put($this->knownIpCacheKey(), true, now()->addDays(30));

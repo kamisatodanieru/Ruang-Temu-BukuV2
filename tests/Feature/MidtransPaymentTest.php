@@ -102,7 +102,7 @@ class MidtransPaymentTest extends TestCase
         $member = User::factory()->anggota()->create();
         $book = Book::factory()->create(['total_stock' => 2, 'available_stock' => 1]);
 
-        $overdueLoan = Loan::factory()->borrowed()->create([
+        $overdueLoan = Loan::factory()->returnPending()->create([
             'member_id' => $member->id,
             'book_id' => $book->id,
             'borrowed_at' => now()->subDays(10),
@@ -145,6 +145,9 @@ class MidtransPaymentTest extends TestCase
         $this->partialMock(MidtransService::class, function (MockInterface $mock) {
             $mock->shouldReceive('createSnapToken')
                 ->once()
+                ->withArgs(function (array $params): bool {
+                    return ($params['enabled_payments'] ?? null) === ['other_qris'];
+                })
                 ->andReturn('dummy-snap-token-xyz-123');
         });
 
@@ -235,8 +238,15 @@ class MidtransPaymentTest extends TestCase
         $this->assertSame(1, $fine->overdue_days);
         $this->assertSame(1000, $fine->total_amount);
 
-        // Waktu berjalan 4 hari lagi (total 5 hari overdue) lalu buku dikembalikan ke petugas
+        // Waktu berjalan 4 hari lagi (total 5 hari overdue), anggota mengajukan pengembalian lalu petugas konfirmasi
         $this->travel(4)->days();
+        $this->startSession();
+        session()->forget('auth.session_started_at');
+        session()->save();
+
+        $this->actingAs($member)
+            ->patch(route('member.loans.request-return', $overdueLoan))
+            ->assertSessionHasNoErrors();
 
         $this->actingAs($petugas)
             ->patch(route('staff.loans.return', $overdueLoan))
@@ -290,8 +300,12 @@ class MidtransPaymentTest extends TestCase
         $this->postJson(route('midtrans.notification'), $firstWebhookPayload)->assertOk();
         $this->assertSame(FineStatus::Paid, $fine->fresh()->status);
 
-        // Anggota baru mengembalikan buku 2 hari kemudian (total 5 hari overdue -> sisa 2 hari = Rp 2.000)
+        // Anggota mengajukan pengembalian lalu mengembalikan buku 2 hari kemudian (total 5 hari overdue -> sisa 2 hari = Rp 2.000)
         $this->travel(2)->days();
+        $this->startSession();
+        session()->forget('auth.session_started_at');
+        session()->save();
+        $this->actingAs($member)->patch(route('member.loans.request-return', $overdueLoan))->assertSessionHasNoErrors();
         $this->actingAs($petugas)->patch(route('staff.loans.return', $overdueLoan))->assertSessionHasNoErrors();
 
         $fine->refresh();
@@ -369,6 +383,9 @@ class MidtransPaymentTest extends TestCase
 
         // Waktu melewati batas pergantian hari ke-2 (Rp 2.000), sementara pembayaran Rp 1.000 sudah settlement di Midtrans
         $this->travel(1)->days();
+        $this->startSession();
+        session()->forget('auth.session_started_at');
+        session()->save();
 
         $this->partialMock(MidtransService::class, function (MockInterface $mock) {
             $mock->shouldReceive('getTransactionStatus')
@@ -406,7 +423,7 @@ class MidtransPaymentTest extends TestCase
         $book = Book::factory()->create(['total_stock' => 3, 'available_stock' => 2]);
 
         // Kasus A: Order pending sudah settlement di Midtrans sesaat sebelum petugas klik Konfirmasi Kembali di hari ke-2
-        $loanSettled = Loan::factory()->borrowed()->create([
+        $loanSettled = Loan::factory()->returnPending()->create([
             'member_id' => $member->id,
             'book_id' => $book->id,
             'borrowed_at' => now()->subDays(9),
@@ -432,7 +449,7 @@ class MidtransPaymentTest extends TestCase
         ]);
 
         // Kasus B: Order pending lama (Rp 1.000) belum dibayar ketika buku dikembalikan pada hari ke-3 (Rp 3.000) -> wajib dibatalkan ke Midtrans
-        $loanStale = Loan::factory()->borrowed()->create([
+        $loanStale = Loan::factory()->returnPending()->create([
             'member_id' => $member->id,
             'book_id' => $book->id,
             'borrowed_at' => now()->subDays(10),

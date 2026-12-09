@@ -60,6 +60,20 @@ return [
             'report' => false,
         ],
 
+        'backup_offsite' => [
+            'driver' => 'local',
+            'root' => env('BACKUP_OFFSITE_ROOT', storage_path('app/offsite-vault')),
+            'throw' => false,
+            'report' => false,
+        ],
+
+        'audit_archive' => [
+            'driver' => 'local',
+            'root' => env('AUDIT_ARCHIVE_ROOT', storage_path('app/audit-archive')),
+            'throw' => false,
+            'report' => false,
+        ],
+
     ],
 
     /*

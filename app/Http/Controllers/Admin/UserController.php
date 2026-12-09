@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
@@ -24,13 +25,28 @@ class UserController extends Controller
     {
         Gate::authorize('viewAny', User::class);
 
+        $dormantDays = max(1, (int) config('library.dormant_days', 90));
         $search = $this->queryScalar($request, 'search', 150);
         $roleFilter = $this->queryScalar($request, 'role', 30);
         $statusFilter = $this->queryScalar($request, 'status', 30);
+        $rawAuditFilter = $this->queryScalar($request, 'audit', 30);
+        $auditFilter = in_array($rawAuditFilter, ['dormant', 'unreviewed'], true) ? $rawAuditFilter : '';
 
         $users = User::query()
-            ->select(['id', 'role_id', 'name', 'email', 'status', 'created_at'])
-            ->with('role:id,name')
+            ->select([
+                'id',
+                'role_id',
+                'name',
+                'email',
+                'status',
+                'last_login_at',
+                'last_reviewed_at',
+                'last_reviewed_by',
+                'last_review_decision',
+                'last_review_note',
+                'created_at',
+            ])
+            ->with(['role:id,name', 'lastReviewer:id,name'])
             ->withCount(['borrowedLoans', 'unpaidFines'])
             ->when($search !== '', function ($query) use ($search) {
                 $escaped = addcslashes($search, '%_\\');
@@ -45,22 +61,36 @@ class UserController extends Controller
             ->when($statusFilter !== '', function ($query) use ($statusFilter) {
                 $query->where('status', $statusFilter);
             })
+            ->when($auditFilter === 'dormant', function ($query) use ($dormantDays) {
+                $query->dormant($dormantDays);
+            })
+            ->when($auditFilter === 'unreviewed', function ($query) {
+                $query->whereNull('last_reviewed_at');
+            })
             ->latest('id')
             ->paginate(15)
             ->appends(array_filter([
                 'search' => $search,
                 'role' => $roleFilter,
                 'status' => $statusFilter,
+                'audit' => $auditFilter,
             ], static fn (string $v): bool => $v !== ''));
+
+        $dormantCount = User::query()->dormant($dormantDays)->count();
+        $unreviewedCount = User::query()->whereNull('last_reviewed_at')->count();
 
         return view('admin.users.index', [
             'users' => $users,
             'roles' => RoleName::cases(),
             'statuses' => UserStatus::cases(),
+            'dormantDays' => $dormantDays,
+            'dormantCount' => $dormantCount,
+            'unreviewedCount' => $unreviewedCount,
             'filters' => [
                 'search' => $search,
                 'role' => $roleFilter,
                 'status' => $statusFilter,
+                'audit' => $auditFilter,
             ],
         ]);
     }
@@ -115,16 +145,25 @@ class UserController extends Controller
             $lockedUser = User::query()->with('role')->whereKey($user->id)->lockForUpdate()->firstOrFail();
             $newStatus = $lockedUser->isActive() ? UserStatus::Inactive : UserStatus::Active;
 
-            if ($lockedUser->isAdmin() && $newStatus === UserStatus::Inactive) {
-                $activeAdminCount = User::query()
-                    ->whereHas('role', fn ($q) => $q->where('name', RoleName::Admin->value))
-                    ->where('status', UserStatus::Active->value)
-                    ->lockForUpdate()
-                    ->count();
+            if ($newStatus === UserStatus::Inactive) {
+                if ($lockedUser->isAdmin()) {
+                    $activeAdminCount = User::query()
+                        ->whereHas('role', fn ($q) => $q->where('name', RoleName::Admin->value))
+                        ->where('status', UserStatus::Active->value)
+                        ->lockForUpdate()
+                        ->count();
 
-                if ($activeAdminCount <= 1) {
+                    if ($activeAdminCount <= 1) {
+                        throw ValidationException::withMessages([
+                            'user' => 'Tidak dapat menonaktifkan satu-satunya akun Admin yang masih aktif.',
+                        ]);
+                    }
+                }
+
+                $borrowedCount = $lockedUser->borrowedLoans()->lockForUpdate()->count();
+                if ($borrowedCount > 0) {
                     throw ValidationException::withMessages([
-                        'user' => 'Tidak dapat menonaktifkan satu-satunya akun Admin yang masih aktif.',
+                        'user' => "Tidak dapat menonaktifkan akun {$lockedUser->name} karena masih memiliki {$borrowedCount} pinjaman buku aktif yang belum dikembalikan.",
                     ]);
                 }
             }
@@ -141,8 +180,6 @@ class UserController extends Controller
                 DB::table('sessions')->where('user_id', $lockedUser->id)->delete();
             }
 
-            $borrowedCount = $lockedUser->borrowedLoans()->count();
-
             ActivityLogger::record(
                 action: 'user.status_changed',
                 description: "Status akun {$lockedUser->email} diubah menjadi {$newStatus->value}.",
@@ -154,16 +191,108 @@ class UserController extends Controller
             return [
                 'name' => $lockedUser->name,
                 'status' => $newStatus,
-                'borrowed_count' => $borrowedCount,
             ];
         });
 
         $label = $result['status']->label();
         $message = "Status akun {$result['name']} berhasil diubah menjadi {$label}.";
-        if ($result['status'] === UserStatus::Inactive && $result['borrowed_count'] > 0) {
-            $message .= " Catatan: pengguna ini masih memegang {$result['borrowed_count']} buku aktif yang dapat tetap dikonfirmasi pengembaliannya oleh petugas.";
-        }
 
         return redirect()->route('admin.users.index')->with('success', $message);
+    }
+
+    public function reviewAccess(Request $request, User $user): RedirectResponse
+    {
+        Gate::authorize('reviewAccess', $user);
+
+        $validated = $request->validate([
+            'decision' => ['required', 'string', Rule::in(['retained', 'deactivated'])],
+            'note' => ['nullable', 'string', 'max:255'],
+        ], [
+            'decision.required' => 'Keputusan peninjauan akses wajib dipilih.',
+            'decision.in' => 'Keputusan peninjauan akses tidak valid.',
+            'note.max' => 'Catatan peninjauan maksimal 255 karakter.',
+        ]);
+
+        $decision = (string) $validated['decision'];
+        $cleanNote = isset($validated['note']) && trim((string) $validated['note']) !== ''
+            ? trim((string) $validated['note'])
+            : null;
+
+        $user->loadMissing('role');
+
+        if ($decision === 'deactivated' && $user->isAdmin() && ! $this->hasRecentPasswordConfirmation($request)) {
+            return $this->redirectForPasswordConfirmation(
+                $request,
+                route('admin.users.index'),
+                'Konfirmasi kata sandi diperlukan untuk menonaktifkan akun sesama Admin.',
+            );
+        }
+
+        $targetName = DB::transaction(function () use ($user, $decision, $cleanNote, $request): string {
+            $lockedUser = User::query()->with('role')->whereKey($user->id)->lockForUpdate()->firstOrFail();
+            $dormantDays = max(1, (int) config('library.dormant_days', 90));
+
+            if ($decision === 'retained' && $lockedUser->isDormant($dormantDays) && ($cleanNote === null || mb_strlen($cleanNote) < 5)) {
+                throw ValidationException::withMessages([
+                    'user' => 'Akun tergolong dormant. Wajib isi catatan alasan pengecualian minimal 5 karakter untuk mempertahankan akses.',
+                ]);
+            }
+
+            if ($decision === 'deactivated') {
+                if ($lockedUser->isAdmin() && $lockedUser->isActive()) {
+                    $activeAdminCount = User::query()
+                        ->whereHas('role', fn ($q) => $q->where('name', RoleName::Admin->value))
+                        ->where('status', UserStatus::Active->value)
+                        ->lockForUpdate()
+                        ->count();
+
+                    if ($activeAdminCount <= 1) {
+                        throw ValidationException::withMessages([
+                            'user' => 'Tidak dapat menonaktifkan satu-satunya akun Admin yang masih aktif.',
+                        ]);
+                    }
+                }
+
+                $borrowedCount = $lockedUser->borrowedLoans()->lockForUpdate()->count();
+                if ($borrowedCount > 0) {
+                    throw ValidationException::withMessages([
+                        'user' => "Tidak dapat menonaktifkan akun {$lockedUser->name} karena masih memiliki {$borrowedCount} pinjaman buku aktif yang belum dikembalikan.",
+                    ]);
+                }
+
+                if ($lockedUser->status !== UserStatus::Inactive) {
+                    $lockedUser->status = UserStatus::Inactive;
+                    $lockedUser->setRememberToken(Str::random(60));
+                }
+
+                DB::table('sessions')->where('user_id', $lockedUser->id)->delete();
+            }
+
+            $lockedUser->last_reviewed_at = now();
+            $lockedUser->last_reviewed_by = $request->user()->id;
+            $lockedUser->last_review_decision = $decision;
+            $lockedUser->last_review_note = $cleanNote;
+            $lockedUser->save();
+
+            $decisionLabel = $decision === 'deactivated' ? 'Dinonaktifkan' : 'Dipertahankan';
+            $roleName = $lockedUser->role?->name ?? '-';
+            $notePart = $cleanNote !== null ? " Catatan: {$cleanNote}" : '';
+
+            ActivityLogger::record(
+                action: 'user.access_reviewed',
+                description: "Peninjauan akses akun {$lockedUser->email} (role: {$roleName}) -> {$decisionLabel}.{$notePart}",
+                subject: $lockedUser,
+                actor: $request->user(),
+                request: $request,
+            );
+
+            return $lockedUser->name;
+        });
+
+        $decisionText = $decision === 'deactivated' ? 'dinonaktifkan' : 'dipertahankan';
+
+        return redirect()
+            ->route('admin.users.index')
+            ->with('success', "Peninjauan akses akun {$targetName} telah dicatat ({$decisionText}).");
     }
 }

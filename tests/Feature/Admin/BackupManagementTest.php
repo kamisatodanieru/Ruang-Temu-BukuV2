@@ -10,8 +10,11 @@ use App\Services\BackupService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 use ZipArchive;
@@ -504,11 +507,13 @@ class BackupManagementTest extends TestCase
         $scheduleService->registerSchedule($defaultSchedule);
         $defaultEvents = $defaultSchedule->events();
 
-        $this->assertCount(2, $defaultEvents);
-        $this->assertSame('0 2 * * *', $defaultEvents[0]->expression);
+        $this->assertCount(3, $defaultEvents);
+        $this->assertSame('0 2 * * 0', $defaultEvents[0]->expression);
         $this->assertStringContainsString('app:backup --type=full --prune', (string) $defaultEvents[0]->command);
-        $this->assertSame('30 2 * * *', $defaultEvents[1]->expression);
-        $this->assertStringContainsString('app:backup-verify', (string) $defaultEvents[1]->command);
+        $this->assertSame('0 2 * * 1,2,3,4,5,6', $defaultEvents[1]->expression);
+        $this->assertStringContainsString('app:backup --type=diff --prune', (string) $defaultEvents[1]->command);
+        $this->assertSame('30 2 * * *', $defaultEvents[2]->expression);
+        $this->assertStringContainsString('app:backup-verify', (string) $defaultEvents[2]->command);
     }
 
     public function test_tampered_backup_schedule_signature_falls_back_to_defaults_and_invalid_schedule_inputs_are_rejected(): void
@@ -544,5 +549,169 @@ class BackupManagementTest extends TestCase
 
         $invalidRes->assertRedirect(route('admin.backups.index'));
         $invalidRes->assertSessionHasErrors(['backup_frequency', 'backup_time', 'backup_day_of_month']);
+    }
+
+    public function test_dedicated_signing_key_survives_app_key_rotation_and_rejects_forged_archives(): void
+    {
+        config([
+            'library.backup.archive_password' => 'DedicatedKeyPass123!',
+            'library.backup.signing_key' => 'dedicated-backup-signing-secret-key-01',
+        ]);
+
+        $admin = User::factory()->admin()->create();
+        $service = app(BackupService::class);
+        $result = $service->createBackup('db', $admin);
+
+        $this->assertSame('dedicated', $result['manifest']['signing_key_scope']);
+        $this->assertTrue($service->verifyBackup($result['filename'])['valid']);
+
+        // Rotasi APP_KEY tidak membatalkan keaslian arsip yang ditandatangani BACKUP_SIGNING_KEY
+        $originalAppKey = config('app.key');
+        config(['app.key' => 'base64:'.base64_encode(str_repeat('Z', 32))]);
+        $this->assertTrue($service->verifyBackup($result['filename'])['valid']);
+
+        // Mengganti BACKUP_SIGNING_KEY menyebabkan verifikasi gagal (tidak fallback ke APP_KEY untuk arsip v2.0)
+        config(['library.backup.signing_key' => 'different-signing-key']);
+        $failed = $service->verifyBackup($result['filename']);
+        $this->assertFalse($failed['valid']);
+        $this->assertFalse($failed['signature_valid']);
+
+        config(['app.key' => $originalAppKey]);
+    }
+
+    public function test_differential_backup_packages_only_changed_covers_and_tracks_base_backup(): void
+    {
+        config(['library.backup.archive_password' => 'DiffSecretKey123!']);
+
+        $admin = User::factory()->admin()->create();
+        $service = app(BackupService::class);
+
+        // Jika belum ada Full backup, diff otomatis fallback ke full sebagai baseline
+        Storage::disk('public')->put('covers/cover-a.jpg', 'cover-a-v1');
+        Storage::disk('public')->put('covers/cover-b.jpg', 'cover-b-v1');
+
+        $firstDiffFallback = $service->createBackup('diff', $admin);
+        $this->assertTrue($firstDiffFallback['fallback_from_diff']);
+        $this->assertSame('full', $firstDiffFallback['backup_type']);
+        $this->assertSame(2, $firstDiffFallback['cover_files_count']);
+
+        // Ubah cover-b, tambah cover-c, hapus cover-a
+        Storage::disk('public')->put('covers/cover-b.jpg', 'cover-b-v2-modified');
+        Storage::disk('public')->put('covers/cover-c.jpg', 'cover-c-new');
+        Storage::disk('public')->delete('covers/cover-a.jpg');
+
+        $diffResult = $service->createBackup('diff', $admin);
+        $this->assertFalse($diffResult['fallback_from_diff']);
+        $this->assertSame('diff', $diffResult['backup_type']);
+        $this->assertSame($firstDiffFallback['filename'], $diffResult['base_backup']);
+        // Hanya cover-b (modified) dan cover-c (new) yang ikut di arsip differential
+        $this->assertSame(2, $diffResult['cover_files_count']);
+        $this->assertSame(['covers/cover-a.jpg'], $diffResult['manifest']['deleted_covers']);
+
+        $report = $service->verifyBackup($diffResult['filename']);
+        $this->assertTrue($report['valid']);
+        $this->assertSame(3, $report['checked_files']); // database.sql + cover-b + cover-c
+    }
+
+    public function test_offsite_replication_keeps_immutable_copy_when_local_backup_is_deleted_or_pruned(): void
+    {
+        Storage::fake('backup_offsite');
+        config([
+            'library.backup.archive_password' => 'OffsiteKey123!',
+            'library.backup.offsite_disk' => 'backup_offsite',
+            'library.backup.offsite_directory' => 'backups',
+            'library.backup.max_backups' => 1,
+        ]);
+
+        $admin = User::factory()->admin()->create();
+        $service = app(BackupService::class);
+
+        $b1 = $service->createBackup('full', $admin);
+        $this->assertTrue($b1['offsite_replicated']);
+        Storage::disk('backup_offsite')->assertExists('backups/'.$b1['filename']);
+        Storage::disk('backup_offsite')->assertExists('backups/'.$b1['filename'].'.sha256');
+
+        $this->travel(5)->minutes();
+        $b2 = $service->createBackup('full', $admin);
+        $this->travelBack();
+
+        // Prune menghapus b1 dari disk lokal, namun salinan offsite tetap utuh (immutable)
+        $pruned = $service->pruneOldBackups();
+        $this->assertContains($b1['filename'], $pruned);
+        $this->assertFalse($service->backupExists($b1['filename']));
+        Storage::disk('backup_offsite')->assertExists('backups/'.$b1['filename']);
+
+        // Penghapusan lokal via deleteBackup juga tidak menghapus salinan offsite
+        $service->deleteBackup($b2['filename']);
+        $this->assertFalse($service->backupExists($b2['filename']));
+        Storage::disk('backup_offsite')->assertExists('backups/'.$b2['filename']);
+    }
+
+    public function test_isolated_restore_test_command_and_admin_endpoint_verify_actual_sql_restoration(): void
+    {
+        config(['library.backup.archive_password' => 'RestoreTestKey123!']);
+
+        $admin = User::factory()->admin()->create();
+        $category = Category::factory()->create(['name' => 'Keamanan Data']);
+        Book::factory()->create([
+            'category_id' => $category->id,
+            'title' => 'Arsitektur Pemulihan Bencana',
+        ]);
+
+        $service = app(BackupService::class);
+        $result = $service->createBackup('full', $admin);
+
+        // Jalankan via Artisan command
+        $this->artisan('app:backup-restore-test', ['filename' => $result['filename']])
+            ->assertExitCode(0);
+
+        $status = $service->getLatestRestoreTestStatus();
+        $this->assertIsArray($status);
+        $this->assertTrue($status['valid']);
+        $this->assertSame($result['filename'], $status['filename']);
+        $this->assertGreaterThan(0, $status['tables_verified']);
+        $this->assertGreaterThan(0, $status['total_records_verified']);
+
+        // Jalankan via endpoint Admin UI
+        $res = $this->actingAs($admin)->post(route('admin.backups.restore-test', $result['filename']));
+        $res->assertRedirect(route('admin.backups.index'));
+        $res->assertSessionHas('success');
+        $res->assertSessionHas('restore_test_report', fn (array $r): bool => $r['valid'] === true);
+
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => $admin->id,
+            'action' => 'backup.restore_tested',
+        ]);
+
+        // Guard fail-closed: jika BACKUP_RESTORE_TEST_CONNECTION menunjuk ke DB produksi, harus ditolak
+        config(['library.backup.restore_test_connection' => config('database.default')]);
+        $this->expectException(\RuntimeException::class);
+        $service->testRestore($result['filename']);
+    }
+
+    public function test_backup_alert_service_sends_notification_on_command_failure(): void
+    {
+        Http::fake([
+            'https://alerts.example.test/*' => Http::response(['ok' => true], 200),
+        ]);
+        Log::shouldReceive('critical')->atLeast()->once();
+
+        config([
+            'library.backup.alert_webhook_url' => 'https://alerts.example.test/webhook',
+            'library.backup.require_encryption' => true,
+            'library.backup.archive_password' => '',
+        ]);
+
+        $this->artisan('app:backup', ['--type' => 'full'])
+            ->assertExitCode(1);
+
+        $this->assertDatabaseHas('activity_logs', [
+            'action' => 'backup.failed',
+        ]);
+
+        Http::assertSent(function (Request $request): bool {
+            return $request->url() === 'https://alerts.example.test/webhook'
+                && ($request['operation'] ?? null) === 'backup.create';
+        });
     }
 }

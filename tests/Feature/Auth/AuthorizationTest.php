@@ -4,6 +4,8 @@ namespace Tests\Feature\Auth;
 
 use App\Enums\RoleName;
 use App\Enums\UserStatus;
+use App\Models\Book;
+use App\Models\Loan;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -104,6 +106,40 @@ class AuthorizationTest extends TestCase
 
         $response->assertForbidden();
         $this->assertSame(UserStatus::Active, $admin->fresh()->status);
+    }
+
+    public function test_admin_is_forbidden_from_staff_loan_circulation_routes_for_segregation_of_duties(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $member = User::factory()->anggota()->create();
+        $book = Book::factory()->create(['total_stock' => 3, 'available_stock' => 2]);
+
+        $pendingLoan = Loan::factory()->create([
+            'member_id' => $member->id,
+            'book_id' => $book->id,
+        ]);
+        $returnPendingLoan = Loan::factory()->returnPending()->create([
+            'member_id' => $member->id,
+            'book_id' => $book->id,
+        ]);
+
+        // Admin tidak boleh mengakses rute operasional sirkulasi peminjaman/pengembalian (khusus Petugas)
+        $this->actingAs($admin)->get(route('staff.loans.index'))->assertForbidden();
+        $this->actingAs($admin)->get(route('staff.loans.show', $pendingLoan))->assertForbidden();
+        $this->actingAs($admin)->patch(route('staff.loans.approve', $pendingLoan))->assertForbidden();
+        $this->actingAs($admin)->patch(route('staff.loans.reject', $pendingLoan), [
+            'rejection_reason' => 'Ditolak langsung oleh admin',
+        ])->assertForbidden();
+        $this->actingAs($admin)->patch(route('staff.loans.return', $returnPendingLoan))->assertForbidden();
+
+        // Dashboard Admin menampilkan tautan Laporan (bukan rute sirkulasi /loans) dan Laporan tetap bisa diakses
+        $dashboardRes = $this->actingAs($admin)->get(route('dashboard'));
+        $dashboardRes->assertOk();
+        $dashboardRes->assertSee('Lihat Laporan');
+        $dashboardRes->assertDontSee(route('staff.loans.index'), false);
+        $dashboardRes->assertDontSee(route('staff.loans.show', $pendingLoan), false);
+
+        $this->actingAs($admin)->get(route('admin.reports.index'))->assertOk();
     }
 
     public function test_member_can_update_own_profile_but_cannot_escalate_role(): void

@@ -4,13 +4,14 @@ namespace App\Services;
 
 use App\Models\User;
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Database\Connection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use PDO;
 use RuntimeException;
 use Throwable;
 use ZipArchive;
@@ -20,6 +21,8 @@ class BackupService
     private const SQL_HEADER_MARKER = '-- RUANG TEMU BUKU SQL BACKUP DUMP';
 
     private const SQL_FOOTER_MARKER = '-- END OF RUANG TEMU BUKU BACKUP DUMP';
+
+    private const RESTORE_STATUS_FILENAME = 'backup_restore_status.json';
 
     private bool $backupLockHeld = false;
 
@@ -32,11 +35,12 @@ class BackupService
             return false;
         }
 
-        return preg_match('/^backup-rtb-\d{8}-\d{6}-[a-z0-9]{6}-(full|db)\.zip$/', $filename) === 1;
+        return preg_match('/^backup-rtb-\d{8}-\d{6}-[a-z0-9]{6}-(full|diff|db)\.zip$/', $filename) === 1;
     }
 
     /**
      * Buat arsip backup baru (.zip) sesuai standar ISO/IEC 27001 A.8.13 & NIST SP 800-53 CP-9.
+     * Mendukung tipe "full" (SQL + seluruh sampul), "diff" (SQL + delta sampul sejak full terakhir), dan "db".
      *
      * @return array{
      *     filename: string,
@@ -47,6 +51,10 @@ class BackupService
      *     encrypted: bool,
      *     total_records: int,
      *     cover_files_count: int,
+     *     offsite_replicated: bool,
+     *     offsite_disk: string|null,
+     *     base_backup: string|null,
+     *     fallback_from_diff: bool,
      *     manifest: array<string, mixed>
      * }
      */
@@ -54,8 +62,8 @@ class BackupService
     {
         return $this->runWithBackupLock(function () use ($type, $actor): array {
             $normalizedType = strtolower(trim($type));
-            if (! in_array($normalizedType, ['full', 'db'], true)) {
-                throw new InvalidArgumentException('Tipe backup tidak valid. Gunakan "full" atau "db".');
+            if (! in_array($normalizedType, ['full', 'diff', 'db'], true)) {
+                throw new InvalidArgumentException('Tipe backup tidak valid. Gunakan "full", "diff", atau "db".');
             }
 
             $password = $this->archivePassword();
@@ -64,6 +72,16 @@ class BackupService
                 throw new RuntimeException('Kata sandi enkripsi cadangan (BACKUP_ARCHIVE_PASSWORD) wajib diatur.');
             }
             $isEncrypted = $password !== '';
+
+            $fallbackFromDiff = false;
+            $baseReference = null;
+            if ($normalizedType === 'diff') {
+                $baseReference = $this->findLatestFullBackupReference();
+                if ($baseReference === null) {
+                    $normalizedType = 'full';
+                    $fallbackFromDiff = true;
+                }
+            }
 
             $timestamp = now()->format('Ymd-His');
             $uniqueSuffix = strtolower(Str::random(6));
@@ -85,9 +103,22 @@ class BackupService
 
                 /** @var list<array{entry: string, path: string|null, bytes: string|null}> $coverSources */
                 $coverSources = [];
+                /** @var list<string> $deletedCovers */
+                $deletedCovers = [];
 
+                $baseCoverChecksums = [];
+                if ($normalizedType === 'diff' && $baseReference !== null) {
+                    foreach ((array) ($baseReference['manifest']['files_checksum'] ?? []) as $entry => $hash) {
+                        $entryStr = (string) $entry;
+                        if (str_starts_with($entryStr, 'covers/')) {
+                            $baseCoverChecksums[$entryStr] = (string) $hash;
+                        }
+                    }
+                }
+
+                $currentCoverEntries = [];
                 $publicDisk = Storage::disk('public');
-                if ($normalizedType === 'full' && $publicDisk->exists('covers')) {
+                if (in_array($normalizedType, ['full', 'diff'], true) && $publicDisk->exists('covers')) {
                     $coverFiles = $publicDisk->files('covers');
                     foreach ($coverFiles as $coverFile) {
                         $safeBase = basename($coverFile);
@@ -96,11 +127,18 @@ class BackupService
                         }
 
                         $entryName = 'covers/'.$safeBase;
+                        $currentCoverEntries[$entryName] = true;
                         $localCoverPath = $this->resolveLocalDiskPath($publicDisk, $coverFile);
 
                         if ($localCoverPath !== null) {
                             $fileHash = hash_file('sha256', $localCoverPath);
                             if ($fileHash === false) {
+                                continue;
+                            }
+
+                            if ($normalizedType === 'diff'
+                                && isset($baseCoverChecksums[$entryName])
+                                && hash_equals($baseCoverChecksums[$entryName], $fileHash)) {
                                 continue;
                             }
 
@@ -116,23 +154,39 @@ class BackupService
                                 continue;
                             }
 
+                            $fileHash = hash('sha256', $content);
+                            if ($normalizedType === 'diff'
+                                && isset($baseCoverChecksums[$entryName])
+                                && hash_equals($baseCoverChecksums[$entryName], $fileHash)) {
+                                continue;
+                            }
+
                             $coverSources[] = [
                                 'entry' => $entryName,
                                 'path' => null,
                                 'bytes' => $content,
                             ];
-                            $filesChecksum[$entryName] = hash('sha256', $content);
+                            $filesChecksum[$entryName] = $fileHash;
+                        }
+                    }
+                }
+
+                if ($normalizedType === 'diff') {
+                    foreach (array_keys($baseCoverChecksums) as $baseEntry) {
+                        if (! isset($currentCoverEntries[$baseEntry])) {
+                            $deletedCovers[] = $baseEntry;
                         }
                     }
                 }
 
                 $manifestPayload = [
                     'app_name' => (string) config('app.name', 'Ruang Temu Buku'),
-                    'backup_version' => '1.0',
+                    'backup_version' => '2.0',
                     'filename' => $filename,
                     'created_at' => now()->toIso8601String(),
                     'created_by' => $actor?->email ?? 'system-scheduler',
                     'backup_type' => $normalizedType,
+                    'signing_key_scope' => $this->isDedicatedSigningKeyConfigured() ? 'dedicated' : 'app_key',
                     'standards_compliance' => [
                         'ISO/IEC 27001:2022 A.8.13',
                         'NIST SP 800-53 Rev. 5 CP-9, CP-9(1), CP-9(8)',
@@ -153,6 +207,12 @@ class BackupService
                     'cover_files_count' => count($coverSources),
                     'files_checksum' => $filesChecksum,
                 ];
+
+                if ($normalizedType === 'diff' && $baseReference !== null) {
+                    $manifestPayload['base_backup'] = $baseReference['filename'];
+                    $manifestPayload['base_backup_sha256'] = $baseReference['sha256'];
+                    $manifestPayload['deleted_covers'] = $deletedCovers;
+                }
 
                 $manifestPayload['manifest_signature'] = $this->signManifest($manifestPayload);
 
@@ -214,6 +274,14 @@ class BackupService
                     fclose($readStream);
                 }
 
+                $offsiteReplicated = false;
+                $offsiteDiskName = null;
+                if ($this->isOffsiteConfigured() && $this->offsiteDisk() !== $this->backupDisk()) {
+                    $this->replicateToOffsite($tempZipPath, $filename, $archiveSha256, $sizeBytes);
+                    $offsiteReplicated = true;
+                    $offsiteDiskName = $this->offsiteDisk();
+                }
+
                 return [
                     'filename' => $filename,
                     'path' => $storagePath,
@@ -223,6 +291,10 @@ class BackupService
                     'encrypted' => $isEncrypted,
                     'total_records' => $dump['total_records'],
                     'cover_files_count' => count($coverSources),
+                    'offsite_replicated' => $offsiteReplicated,
+                    'offsite_disk' => $offsiteDiskName,
+                    'base_backup' => $manifestPayload['base_backup'] ?? null,
+                    'fallback_from_diff' => $fallbackFromDiff,
                     'manifest' => $manifestPayload,
                 ];
             } finally {
@@ -505,13 +577,22 @@ class BackupService
             $isEncrypted = (bool) ($manifest['encrypted'] ?? $manifestEncrypted);
             $encryptionAlgorithm = (string) ($manifest['encryption_algorithm'] ?? ($isEncrypted ? 'AES-256' : 'none'));
 
-            // Lapis 3a: Verifikasi tanda tangan keaslian manifest (HMAC-SHA256 menggunakan APP_KEY)
+            // Lapis 3a: Verifikasi tanda tangan keaslian manifest (HMAC-SHA256)
             $providedSignature = (string) ($manifest['manifest_signature'] ?? '');
             $manifestForVerify = $manifest;
             unset($manifestForVerify['manifest_signature']);
-            $expectedSignature = $this->signManifest($manifestForVerify);
+            $expectedSignature = $this->signManifest($manifestForVerify, $this->signingKey());
 
             $signatureValid = $providedSignature !== '' && hash_equals($expectedSignature, $providedSignature);
+
+            // Kompatibilitas mundur hanya untuk arsip v1.0 (tanpa field signing_key_scope) bila BACKUP_SIGNING_KEY baru ditambahkan
+            if (! $signatureValid
+                && ! array_key_exists('signing_key_scope', $manifest)
+                && $this->isDedicatedSigningKeyConfigured()) {
+                $legacySignature = $this->signManifest($manifestForVerify, (string) config('app.key', 'ruang-temu-buku-backup-key'));
+                $signatureValid = $providedSignature !== '' && hash_equals($legacySignature, $providedSignature);
+            }
+
             if (! $signatureValid) {
                 $errors[] = 'Tanda tangan keaslian arsip (HMAC-SHA256) tidak valid atau telah diubah.';
             }
@@ -640,7 +721,9 @@ class BackupService
             $lastModified = Carbon::createFromTimestamp($lastModifiedTimestamp);
             $manifest = $this->readManifestFromStorage($filePath, $sizeBytes, $lastModifiedTimestamp);
 
-            $typeFromFilename = str_ends_with($filename, '-full.zip') ? 'full' : 'db';
+            $typeFromFilename = str_ends_with($filename, '-full.zip')
+                ? 'full'
+                : (str_ends_with($filename, '-diff.zip') ? 'diff' : 'db');
             $createdAt = isset($manifest['created_at'])
                 ? Carbon::parse((string) $manifest['created_at'])
                 : $lastModified;
@@ -661,6 +744,9 @@ class BackupService
                 'total_records' => (int) ($manifest['total_records'] ?? 0),
                 'cover_files_count' => (int) ($manifest['cover_files_count'] ?? 0),
                 'created_by' => (string) ($manifest['created_by'] ?? 'system'),
+                'base_backup' => isset($manifest['base_backup']) ? (string) $manifest['base_backup'] : null,
+                'signing_key_scope' => (string) ($manifest['signing_key_scope'] ?? 'app_key'),
+                'offsite_replicated' => $this->isOffsiteConfigured() ? $this->offsiteExists($filename) : false,
             ];
         }
 
@@ -671,7 +757,8 @@ class BackupService
 
     /**
      * Terapkan kebijakan retensi sesuai ISO/IEC 27001 A.8.13 & CIS Control 11.1.
-     * Menghapus backup yang melebihi batas jumlah (max_backups) atau usia (retention_days).
+     * Hanya menghapus arsip lokal yang melebihi batas (tidak pernah menghapus salinan offsite immutable),
+     * dan mempertahankan arsip Full yang masih dirujuk oleh Differential yang dipertahankan.
      *
      * @return list<string> Daftar nama file yang dihapus
      */
@@ -683,6 +770,15 @@ class BackupService
             $retentionDays = max(1, (int) config('library.backup.retention_days', 30));
             $cutoffDate = now()->subDays($retentionDays);
 
+            $protectedBases = [];
+            foreach ($backups as $index => $backup) {
+                $exceedsCount = $index >= $maxBackups;
+                $exceedsAge = $backup['created_at']->lt($cutoffDate) && $index >= 1;
+                if (! $exceedsCount && ! $exceedsAge && ! empty($backup['base_backup'])) {
+                    $protectedBases[(string) $backup['base_backup']] = true;
+                }
+            }
+
             $pruned = [];
 
             foreach ($backups as $index => $backup) {
@@ -690,6 +786,10 @@ class BackupService
                 $exceedsAge = $backup['created_at']->lt($cutoffDate) && $index >= 1;
 
                 if ($exceedsCount || $exceedsAge) {
+                    if (isset($protectedBases[$backup['filename']])) {
+                        continue;
+                    }
+
                     if ($this->deleteBackup($backup['filename'])) {
                         $pruned[] = $backup['filename'];
                     }
@@ -701,7 +801,7 @@ class BackupService
     }
 
     /**
-     * Hapus satu file backup yang valid.
+     * Hapus satu file backup yang valid pada penyimpanan lokal (tidak pernah menghapus salinan offsite immutable).
      */
     public function deleteBackup(string $filename): bool
     {
@@ -740,9 +840,381 @@ class BackupService
         return trim((string) config('library.backup.directory', 'backups'), '/');
     }
 
+    public function offsiteDisk(): string
+    {
+        return trim((string) config('library.backup.offsite_disk', ''));
+    }
+
+    public function offsiteDirectory(): string
+    {
+        return trim((string) config('library.backup.offsite_directory', 'backups'), '/');
+    }
+
+    public function isOffsiteConfigured(): bool
+    {
+        $disk = $this->offsiteDisk();
+
+        return $disk !== '' && config("filesystems.disks.{$disk}") !== null;
+    }
+
+    public function offsiteExists(string $filename): bool
+    {
+        if (! $this->isOffsiteConfigured() || ! $this->isValidFilename($filename)) {
+            return false;
+        }
+
+        try {
+            return Storage::disk($this->offsiteDisk())->exists($this->offsiteDirectory().'/'.$filename);
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
     public function isEncryptionConfigured(): bool
     {
         return $this->archivePassword() !== '';
+    }
+
+    public function isDedicatedSigningKeyConfigured(): bool
+    {
+        return trim((string) config('library.backup.signing_key', '')) !== '';
+    }
+
+    public function signingKey(): string
+    {
+        $dedicated = trim((string) config('library.backup.signing_key', ''));
+        if ($dedicated !== '') {
+            return $dedicated;
+        }
+
+        return (string) config('app.key', 'ruang-temu-buku-backup-key');
+    }
+
+    /**
+     * Uji restore aktual ke basis data terisolasi (NIST CP-9(1) & pencegahan kegagalan GitLab).
+     *
+     * @return array{
+     *     valid: bool,
+     *     filename: string,
+     *     backup_type: string,
+     *     base_backup: string|null,
+     *     tables_verified: int,
+     *     total_records_verified: int,
+     *     duration_seconds: float,
+     *     rto_seconds: int,
+     *     within_rto: bool,
+     *     tested_at: string,
+     *     errors: list<string>
+     * }
+     */
+    public function testRestore(?string $filename = null): array
+    {
+        return $this->runWithBackupLock(function () use ($filename): array {
+            $startedAt = microtime(true);
+            $rtoHours = max(1, (int) config('library.backup.rto_hours', 4));
+            $rtoSeconds = $rtoHours * 3600;
+            $testedAt = now()->toIso8601String();
+
+            $targetFilename = $filename !== null && trim($filename) !== '' ? trim($filename) : null;
+            if ($targetFilename === null) {
+                $backups = $this->listBackups();
+                if ($backups === []) {
+                    throw new RuntimeException('Belum ada arsip backup untuk diuji restore.');
+                }
+                $targetFilename = $backups[0]['filename'];
+            }
+
+            if (! $this->isValidFilename($targetFilename)) {
+                throw new InvalidArgumentException('Format nama file backup tidak valid.');
+            }
+
+            $errors = [];
+            $verification = $this->verifyBackup($targetFilename);
+            if (! $verification['valid']) {
+                $errors = array_merge($errors, $verification['errors']);
+
+                return $this->finalizeRestoreTestReport(
+                    valid: false,
+                    filename: $targetFilename,
+                    backupType: (string) ($verification['manifest']['backup_type'] ?? 'unknown'),
+                    baseBackup: isset($verification['manifest']['base_backup']) ? (string) $verification['manifest']['base_backup'] : null,
+                    tablesVerified: 0,
+                    totalRecordsVerified: 0,
+                    startedAt: $startedAt,
+                    rtoSeconds: $rtoSeconds,
+                    testedAt: $testedAt,
+                    errors: $errors,
+                );
+            }
+
+            /** @var array<string, mixed> $manifest */
+            $manifest = (array) ($verification['manifest'] ?? []);
+            $backupType = (string) ($manifest['backup_type'] ?? 'full');
+            $baseBackup = isset($manifest['base_backup']) ? (string) $manifest['base_backup'] : null;
+
+            if ($backupType === 'diff' && $baseBackup !== null) {
+                if (! $this->backupExists($baseBackup)) {
+                    $errors[] = "Arsip induk Full backup ({$baseBackup}) untuk differential ini tidak ditemukan.";
+                } else {
+                    $baseVerify = $this->verifyBackup($baseBackup);
+                    if (! $baseVerify['valid']) {
+                        $errors[] = "Arsip induk Full backup ({$baseBackup}) gagal verifikasi integritas: ".implode(' ', $baseVerify['errors']);
+                    }
+                }
+
+                if ($errors !== []) {
+                    return $this->finalizeRestoreTestReport(
+                        valid: false,
+                        filename: $targetFilename,
+                        backupType: $backupType,
+                        baseBackup: $baseBackup,
+                        tablesVerified: 0,
+                        totalRecordsVerified: 0,
+                        startedAt: $startedAt,
+                        rtoSeconds: $rtoSeconds,
+                        testedAt: $testedAt,
+                        errors: $errors,
+                    );
+                }
+            }
+
+            $sql = $this->extractSqlFromArchive($targetFilename);
+            /** @var array<string, int> $expectedTableCounts */
+            $expectedTableCounts = array_map('intval', (array) ($manifest['table_counts'] ?? []));
+            $sourceDriver = (string) ($manifest['database_driver'] ?? 'mysql');
+
+            $restoreConnName = trim((string) config('library.backup.restore_test_connection', ''));
+            $tablesVerified = 0;
+            $totalRecordsVerified = 0;
+
+            if ($restoreConnName !== '') {
+                $testConn = DB::connection($restoreConnName);
+                $prodConn = DB::connection();
+
+                if ($testConn->getDriverName() === $prodConn->getDriverName()
+                    && (string) $testConn->getDatabaseName() === (string) $prodConn->getDatabaseName()) {
+                    throw new RuntimeException('Database uji restore tidak boleh sama dengan database produksi.');
+                }
+
+                [$tablesVerified, $totalRecordsVerified, $execErrors] = $this->executeSqlAndVerifyOnConnection(
+                    $testConn,
+                    $sql,
+                    $expectedTableCounts,
+                    cleanBeforeAndAfter: true,
+                );
+                $errors = array_merge($errors, $execErrors);
+            } elseif (DB::connection()->getDriverName() === 'sqlite' && $sourceDriver === 'sqlite') {
+                [$tablesVerified, $totalRecordsVerified, $execErrors] = $this->executeSqlAndVerifyOnTempSqlite(
+                    $sql,
+                    $expectedTableCounts,
+                );
+                $errors = array_merge($errors, $execErrors);
+            } else {
+                throw new RuntimeException('Koneksi database uji restore (BACKUP_RESTORE_TEST_CONNECTION) belum diatur untuk driver '.DB::connection()->getDriverName().'.');
+            }
+
+            return $this->finalizeRestoreTestReport(
+                valid: $errors === [],
+                filename: $targetFilename,
+                backupType: $backupType,
+                baseBackup: $baseBackup,
+                tablesVerified: $tablesVerified,
+                totalRecordsVerified: $totalRecordsVerified,
+                startedAt: $startedAt,
+                rtoSeconds: $rtoSeconds,
+                testedAt: $testedAt,
+                errors: $errors,
+            );
+        });
+    }
+
+    /**
+     * Pulihkan basis data (dan opsional sampul buku) dari arsip backup yang telah terverifikasi.
+     *
+     * @return array{
+     *     filename: string,
+     *     backup_type: string,
+     *     base_backup: string|null,
+     *     tables_restored: int,
+     *     total_records_restored: int,
+     *     covers_restored: int,
+     *     covers_deleted: int,
+     *     duration_seconds: float
+     * }
+     */
+    public function restoreBackup(string $filename, string $targetConnection, bool $restoreCovers = false): array
+    {
+        return $this->runWithBackupLock(function () use ($filename, $targetConnection, $restoreCovers): array {
+            if (! $this->isValidFilename($filename)) {
+                throw new InvalidArgumentException('Format nama file backup tidak valid.');
+            }
+
+            $startedAt = microtime(true);
+            $verification = $this->verifyBackup($filename);
+            if (! $verification['valid']) {
+                throw new RuntimeException('Verifikasi integritas arsip gagal: '.implode(' ', $verification['errors']));
+            }
+
+            /** @var array<string, mixed> $manifest */
+            $manifest = (array) ($verification['manifest'] ?? []);
+            $backupType = (string) ($manifest['backup_type'] ?? 'full');
+            $baseBackup = isset($manifest['base_backup']) ? (string) $manifest['base_backup'] : null;
+
+            if ($backupType === 'diff' && $baseBackup !== null) {
+                $baseVerify = $this->verifyBackup($baseBackup);
+                if (! $baseVerify['valid']) {
+                    throw new RuntimeException("Verifikasi arsip induk ({$baseBackup}) gagal: ".implode(' ', $baseVerify['errors']));
+                }
+            }
+
+            $sql = $this->extractSqlFromArchive($filename);
+            /** @var array<string, int> $expectedTableCounts */
+            $expectedTableCounts = array_map('intval', (array) ($manifest['table_counts'] ?? []));
+            $conn = DB::connection($targetConnection);
+
+            [$tablesRestored, $totalRecordsRestored, $errors] = $this->executeSqlAndVerifyOnConnection(
+                $conn,
+                $sql,
+                $expectedTableCounts,
+                cleanBeforeAndAfter: false,
+            );
+
+            if ($errors !== []) {
+                throw new RuntimeException('Pemulihan basis data gagal: '.implode(' ', $errors));
+            }
+
+            $coversRestored = 0;
+            $coversDeleted = 0;
+            if ($restoreCovers && in_array($backupType, ['full', 'diff'], true)) {
+                if ($backupType === 'diff' && $baseBackup !== null) {
+                    $coversRestored += $this->restoreCoversFromArchive($baseBackup);
+                }
+                $coversRestored += $this->restoreCoversFromArchive($filename);
+
+                $publicDisk = Storage::disk('public');
+                foreach ((array) ($manifest['deleted_covers'] ?? []) as $deletedEntry) {
+                    $entryStr = (string) $deletedEntry;
+                    if (str_starts_with($entryStr, 'covers/') && $publicDisk->exists($entryStr)) {
+                        if ($publicDisk->delete($entryStr)) {
+                            $coversDeleted++;
+                        }
+                    }
+                }
+            }
+
+            return [
+                'filename' => $filename,
+                'backup_type' => $backupType,
+                'base_backup' => $baseBackup,
+                'tables_restored' => $tablesRestored,
+                'total_records_restored' => $totalRecordsRestored,
+                'covers_restored' => $coversRestored,
+                'covers_deleted' => $coversDeleted,
+                'duration_seconds' => round(microtime(true) - $startedAt, 3),
+            ];
+        });
+    }
+
+    /**
+     * Ambil laporan uji restore terbaru yang tersimpan dengan tanda tangan HMAC valid.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function getLatestRestoreTestStatus(): ?array
+    {
+        try {
+            $disk = Storage::disk((string) config('library.backup.schedule_disk', 'local'));
+            if (! $disk->exists(self::RESTORE_STATUS_FILENAME)) {
+                return null;
+            }
+
+            $raw = $disk->get(self::RESTORE_STATUS_FILENAME);
+            if (! is_string($raw) || trim($raw) === '') {
+                return null;
+            }
+
+            $decoded = json_decode($raw, true);
+            if (! is_array($decoded)) {
+                return null;
+            }
+
+            $providedSignature = (string) ($decoded['signature'] ?? '');
+            $payload = $decoded;
+            unset($payload['signature']);
+
+            $expectedSignature = $this->signManifest($payload, $this->signingKey());
+            if ($providedSignature === '' || ! hash_equals($expectedSignature, $providedSignature)) {
+                return null;
+            }
+
+            return $payload;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Ringkasan kesehatan RPO/RTO, replikasi 3-2-1, kunci signing, dan hasil uji restore untuk UI Admin.
+     *
+     * @param  list<array<string, mixed>>|null  $backups
+     * @return array<string, mixed>
+     */
+    public function getHealthSummary(?array $backups = null): array
+    {
+        $backups ??= $this->listBackups();
+        $rpoHours = max(1, (int) config('library.backup.rpo_hours', 24));
+        $rtoHours = max(1, (int) config('library.backup.rto_hours', 4));
+        $maxRestoreAgeDays = max(1, (int) config('library.backup.restore_test_max_age_days', 30));
+
+        $latest = $backups[0] ?? null;
+        /** @var Carbon|null $latestCreatedAt */
+        $latestCreatedAt = $latest['created_at'] ?? null;
+        $ageHours = $latestCreatedAt !== null
+            ? round($latestCreatedAt->diffInMinutes(now()) / 60, 1)
+            : null;
+        $rpoBreached = $latestCreatedAt === null || $ageHours > $rpoHours;
+
+        $offsiteCount = 0;
+        foreach ($backups as $item) {
+            if (! empty($item['offsite_replicated'])) {
+                $offsiteCount++;
+            }
+        }
+
+        $restoreTest = $this->getLatestRestoreTestStatus();
+        $restoreTestOverdue = true;
+        if (is_array($restoreTest) && ! empty($restoreTest['tested_at'])) {
+            try {
+                $testedAt = Carbon::parse((string) $restoreTest['tested_at']);
+                $restoreTestOverdue = $testedAt->lt(now()->subDays($maxRestoreAgeDays));
+            } catch (Throwable) {
+                $restoreTestOverdue = true;
+            }
+        }
+
+        return [
+            'rpo_hours' => $rpoHours,
+            'rto_hours' => $rtoHours,
+            'latest_backup_filename' => $latest['filename'] ?? null,
+            'latest_backup_at' => $latestCreatedAt,
+            'latest_backup_age_hours' => $ageHours,
+            'rpo_breached' => $rpoBreached,
+            'offsite_configured' => $this->isOffsiteConfigured(),
+            'offsite_disk' => $this->offsiteDisk(),
+            'offsite_immutable' => (bool) config('library.backup.offsite_immutable', true),
+            'offsite_replicated_count' => $offsiteCount,
+            'dedicated_signing_key' => $this->isDedicatedSigningKeyConfigured(),
+            'restore_test' => $restoreTest,
+            'restore_test_overdue' => $restoreTestOverdue,
+            'restore_test_max_age_days' => $maxRestoreAgeDays,
+        ];
+    }
+
+    private function backupDbConnection(): Connection
+    {
+        $connName = trim((string) config('library.backup.db_connection', ''));
+
+        return $connName !== '' ? DB::connection($connName) : DB::connection();
     }
 
     /**
@@ -761,7 +1233,8 @@ class BackupService
             throw new RuntimeException('Gagal membuka berkas SQL cadangan sementara untuk penulisan.');
         }
 
-        $connection = DB::connection();
+        $connection = $this->backupDbConnection();
+        $schema = $connection->getSchemaBuilder();
         $driver = $connection->getDriverName();
         $pdo = $connection->getPdo();
 
@@ -799,7 +1272,7 @@ class BackupService
 
             try {
                 foreach ($coreTables as $table) {
-                    if (! Schema::hasTable($table)) {
+                    if (! $schema->hasTable($table)) {
                         continue;
                     }
 
@@ -808,13 +1281,13 @@ class BackupService
                     fwrite($handle, "-- --------------------------------------------------------\n");
                     fwrite($handle, "DROP TABLE IF EXISTS `{$table}`;\n");
 
-                    $createSql = $this->getCreateTableSql($driver, $table);
+                    $createSql = $this->getCreateTableSql($connection, $driver, $table);
                     if ($createSql !== '') {
                         fwrite($handle, $createSql.";\n");
                     }
 
                     $rowCount = 0;
-                    foreach (DB::table($table)->cursor() as $row) {
+                    foreach ($connection->table($table)->cursor() as $row) {
                         $rowArray = (array) $row;
                         $columns = array_map(fn (string $col): string => "`{$col}`", array_keys($rowArray));
                         $values = array_map(fn (mixed $val): string => $this->quoteSqlValue($pdo, $val), array_values($rowArray));
@@ -837,7 +1310,7 @@ class BackupService
                 }
 
                 foreach ($structureOnlyTables as $table) {
-                    if (! Schema::hasTable($table)) {
+                    if (! $schema->hasTable($table)) {
                         continue;
                     }
 
@@ -846,7 +1319,7 @@ class BackupService
                     fwrite($handle, "-- --------------------------------------------------------\n");
                     fwrite($handle, "DROP TABLE IF EXISTS `{$table}`;\n");
 
-                    $createSql = $this->getCreateTableSql($driver, $table);
+                    $createSql = $this->getCreateTableSql($connection, $driver, $table);
                     if ($createSql !== '') {
                         fwrite($handle, $createSql.";\n");
                     }
@@ -872,10 +1345,10 @@ class BackupService
         ];
     }
 
-    private function getCreateTableSql(string $driver, string $table): string
+    private function getCreateTableSql(Connection $connection, string $driver, string $table): string
     {
         if (in_array($driver, ['mysql', 'mariadb'], true)) {
-            $result = DB::select("SHOW CREATE TABLE `{$table}`");
+            $result = $connection->select("SHOW CREATE TABLE `{$table}`");
             if (isset($result[0])) {
                 $row = (array) $result[0];
 
@@ -886,7 +1359,7 @@ class BackupService
         }
 
         if ($driver === 'sqlite') {
-            $result = DB::select(
+            $result = $connection->select(
                 "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
                 [$table]
             );
@@ -901,7 +1374,7 @@ class BackupService
         return '';
     }
 
-    private function quoteSqlValue(\PDO $pdo, mixed $value): string
+    private function quoteSqlValue(PDO $pdo, mixed $value): string
     {
         if ($value === null) {
             return 'NULL';
@@ -921,13 +1394,487 @@ class BackupService
     /**
      * @param  array<string, mixed>  $manifestPayload
      */
-    private function signManifest(array $manifestPayload): string
+    private function signManifest(array $manifestPayload, ?string $secret = null): string
     {
         ksort($manifestPayload);
         $canonical = (string) json_encode($manifestPayload, JSON_UNESCAPED_SLASHES);
-        $secret = (string) config('app.key', 'ruang-temu-buku-backup-key');
+        $key = $secret ?? $this->signingKey();
 
-        return hash_hmac('sha256', $canonical, $secret);
+        return hash_hmac('sha256', $canonical, $key);
+    }
+
+    /**
+     * Cari arsip Full backup terbaru yang valid sebagai basis Differential backup.
+     *
+     * @return array{filename: string, sha256: string, manifest: array<string, mixed>}|null
+     */
+    private function findLatestFullBackupReference(): ?array
+    {
+        foreach ($this->listBackups() as $item) {
+            if (($item['backup_type'] ?? '') !== 'full') {
+                continue;
+            }
+
+            $report = $this->verifyBackup($item['filename']);
+            if ($report['valid'] && is_array($report['manifest'])) {
+                return [
+                    'filename' => $item['filename'],
+                    'sha256' => (string) ($report['archive_sha256'] ?? ''),
+                    'manifest' => $report['manifest'],
+                ];
+            }
+        }
+
+        return null;
+    }
+
+    private function replicateToOffsite(string $localZipPath, string $filename, string $archiveSha256, int $sizeBytes): void
+    {
+        $offsiteDisk = Storage::disk($this->offsiteDisk());
+        $offsitePath = $this->offsiteDirectory().'/'.$filename;
+
+        $stream = fopen($localZipPath, 'rb');
+        if ($stream === false) {
+            throw new RuntimeException('Gagal membaca arsip untuk replikasi offsite 3-2-1.');
+        }
+
+        try {
+            $ok = $offsiteDisk->put($offsitePath, $stream);
+        } finally {
+            fclose($stream);
+        }
+
+        if (! $ok || ! $offsiteDisk->exists($offsitePath) || (int) $offsiteDisk->size($offsitePath) !== $sizeBytes) {
+            throw new RuntimeException("Replikasi arsip {$filename} ke media offsite gagal atau ukuran tidak cocok.");
+        }
+
+        $offsiteDisk->put($offsitePath.'.sha256', "{$archiveSha256} *{$filename}\n");
+    }
+
+    private function extractSqlFromArchive(string $filename): string
+    {
+        $disk = Storage::disk($this->backupDisk());
+        $storagePath = $this->backupDirectory().'/'.$filename;
+        $localZipPath = $this->resolveLocalDiskPath($disk, $storagePath);
+        $tempZipPath = null;
+
+        try {
+            $zipTargetPath = $localZipPath;
+            if ($zipTargetPath === null) {
+                $rawZip = $disk->get($storagePath);
+                if ($rawZip === null || $rawZip === '') {
+                    throw new RuntimeException("Berkas arsip {$filename} tidak dapat dibaca.");
+                }
+                $tempZipPath = $this->createTempFilePath('rtb_restore_zip_');
+                file_put_contents($tempZipPath, $rawZip);
+                $zipTargetPath = $tempZipPath;
+            }
+
+            $zip = new ZipArchive;
+            if ($zip->open($zipTargetPath, ZipArchive::RDONLY) !== true) {
+                throw new RuntimeException("Arsip {$filename} gagal dibuka.");
+            }
+
+            try {
+                $password = $this->archivePassword();
+                if ($password !== '') {
+                    $zip->setPassword($password);
+                }
+
+                $sql = @$zip->getFromName('database.sql');
+                if (! is_string($sql) || $sql === '') {
+                    throw new RuntimeException("Berkas database.sql pada arsip {$filename} gagal didekripsi atau kosong.");
+                }
+
+                return $sql;
+            } finally {
+                $zip->close();
+            }
+        } finally {
+            if ($tempZipPath !== null && is_file($tempZipPath)) {
+                @unlink($tempZipPath);
+            }
+        }
+    }
+
+    private function restoreCoversFromArchive(string $filename): int
+    {
+        $disk = Storage::disk($this->backupDisk());
+        $storagePath = $this->backupDirectory().'/'.$filename;
+        $localZipPath = $this->resolveLocalDiskPath($disk, $storagePath);
+        $tempZipPath = null;
+        $restored = 0;
+
+        try {
+            $zipTargetPath = $localZipPath;
+            if ($zipTargetPath === null) {
+                $rawZip = $disk->get($storagePath);
+                if ($rawZip === null || $rawZip === '') {
+                    return 0;
+                }
+                $tempZipPath = $this->createTempFilePath('rtb_restore_cov_');
+                file_put_contents($tempZipPath, $rawZip);
+                $zipTargetPath = $tempZipPath;
+            }
+
+            $zip = new ZipArchive;
+            if ($zip->open($zipTargetPath, ZipArchive::RDONLY) !== true) {
+                return 0;
+            }
+
+            try {
+                $password = $this->archivePassword();
+                if ($password !== '') {
+                    $zip->setPassword($password);
+                }
+
+                $publicDisk = Storage::disk('public');
+                for ($i = 0; $i < $zip->numFiles; $i++) {
+                    $stat = $zip->statIndex($i);
+                    $entry = is_array($stat) ? (string) ($stat['name'] ?? '') : '';
+                    if (! str_starts_with($entry, 'covers/') || str_ends_with($entry, '/')) {
+                        continue;
+                    }
+
+                    $safeEntry = 'covers/'.basename($entry);
+                    $content = @$zip->getFromIndex($i);
+                    if (is_string($content)) {
+                        $publicDisk->put($safeEntry, $content);
+                        $restored++;
+                    }
+                }
+            } finally {
+                $zip->close();
+            }
+        } finally {
+            if ($tempZipPath !== null && is_file($tempZipPath)) {
+                @unlink($tempZipPath);
+            }
+        }
+
+        return $restored;
+    }
+
+    /**
+     * @param  array<string, int>  $expectedTableCounts
+     * @return array{0: int, 1: int, 2: list<string>}
+     */
+    private function executeSqlAndVerifyOnConnection(
+        Connection $connection,
+        string $sql,
+        array $expectedTableCounts,
+        bool $cleanBeforeAndAfter,
+    ): array {
+        $driver = $connection->getDriverName();
+        $isMysql = in_array($driver, ['mysql', 'mariadb'], true);
+        $pdo = $connection->getPdo();
+        $errors = [];
+        $tablesVerified = 0;
+        $totalRecordsVerified = 0;
+
+        if ($cleanBeforeAndAfter) {
+            $this->dropAllTables($connection);
+        }
+
+        try {
+            $statements = $this->splitSqlStatements($sql, $isMysql);
+            foreach ($statements as $statement) {
+                $pdo->exec($statement);
+            }
+
+            $schema = $connection->getSchemaBuilder();
+            foreach ($expectedTableCounts as $table => $expectedCount) {
+                if (! $schema->hasTable($table)) {
+                    $errors[] = "Tabel {$table} tidak ditemukan setelah restore.";
+
+                    continue;
+                }
+
+                $actualCount = (int) $connection->table($table)->count();
+                if ($actualCount !== $expectedCount) {
+                    $errors[] = "Jumlah baris tabel {$table} tidak cocok (diharapkan {$expectedCount}, aktual {$actualCount}).";
+
+                    continue;
+                }
+
+                $tablesVerified++;
+                $totalRecordsVerified += $actualCount;
+            }
+        } catch (Throwable $e) {
+            $errors[] = $e->getMessage();
+        } finally {
+            if ($isMysql) {
+                try {
+                    $pdo->exec('SET FOREIGN_KEY_CHECKS=1');
+                } catch (Throwable) {
+                    // Abaikan
+                }
+            }
+            if ($cleanBeforeAndAfter) {
+                try {
+                    $this->dropAllTables($connection);
+                } catch (Throwable) {
+                    // Abaikan kegagalan cleanup DB uji
+                }
+            }
+        }
+
+        return [$tablesVerified, $totalRecordsVerified, $errors];
+    }
+
+    /**
+     * @param  array<string, int>  $expectedTableCounts
+     * @return array{0: int, 1: int, 2: list<string>}
+     */
+    private function executeSqlAndVerifyOnTempSqlite(string $sql, array $expectedTableCounts): array
+    {
+        $tempSqlite = $this->createTempFilePath('rtb_restore_sqlite_');
+        $pdo = null;
+        $errors = [];
+        $tablesVerified = 0;
+        $totalRecordsVerified = 0;
+
+        try {
+            $pdo = new PDO('sqlite:'.$tempSqlite, null, null, [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            ]);
+
+            foreach ($this->splitSqlStatements($sql, false) as $statement) {
+                $pdo->exec($statement);
+            }
+
+            foreach ($expectedTableCounts as $table => $expectedCount) {
+                $safeTable = str_replace('`', '', $table);
+                $stmt = $pdo->query("SELECT COUNT(*) FROM `{$safeTable}`");
+                $actualCount = $stmt !== false ? (int) $stmt->fetchColumn() : -1;
+                if ($actualCount !== $expectedCount) {
+                    $errors[] = "Jumlah baris tabel {$table} tidak cocok (diharapkan {$expectedCount}, aktual {$actualCount}).";
+
+                    continue;
+                }
+
+                $tablesVerified++;
+                $totalRecordsVerified += $actualCount;
+            }
+        } catch (Throwable $e) {
+            $errors[] = $e->getMessage();
+        } finally {
+            $pdo = null;
+            if (is_file($tempSqlite)) {
+                @unlink($tempSqlite);
+            }
+        }
+
+        return [$tablesVerified, $totalRecordsVerified, $errors];
+    }
+
+    private function dropAllTables(Connection $connection): void
+    {
+        $driver = $connection->getDriverName();
+        $isMysql = in_array($driver, ['mysql', 'mariadb'], true);
+        $pdo = $connection->getPdo();
+
+        if ($isMysql) {
+            $pdo->exec('SET FOREIGN_KEY_CHECKS=0');
+            $rows = $connection->select("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'");
+            foreach ($rows as $row) {
+                $vals = array_values((array) $row);
+                $tableName = (string) ($vals[0] ?? '');
+                if ($tableName !== '') {
+                    $safeName = str_replace('`', '', $tableName);
+                    $pdo->exec("DROP TABLE IF EXISTS `{$safeName}`");
+                }
+            }
+            $pdo->exec('SET FOREIGN_KEY_CHECKS=1');
+
+            return;
+        }
+
+        if ($driver === 'sqlite') {
+            $pdo->exec('PRAGMA foreign_keys=OFF');
+            $rows = $connection->select("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'");
+            foreach ($rows as $row) {
+                $tableName = (string) (((array) $row)['name'] ?? '');
+                if ($tableName !== '') {
+                    $safeName = str_replace('`', '', $tableName);
+                    $pdo->exec("DROP TABLE IF EXISTS `{$safeName}`");
+                }
+            }
+            $pdo->exec('PRAGMA foreign_keys=ON');
+        }
+    }
+
+    /**
+     * Pecah skrip SQL dump menjadi daftar statement tanpa merusak string literal atau komentar.
+     *
+     * @return list<string>
+     */
+    private function splitSqlStatements(string $sql, bool $backslashEscapes = true): array
+    {
+        $statements = [];
+        $buffer = '';
+        $length = strlen($sql);
+        $inSingleQuote = false;
+        $inDoubleQuote = false;
+        $inBacktick = false;
+        $inLineComment = false;
+        $inBlockComment = false;
+
+        for ($i = 0; $i < $length; $i++) {
+            $ch = $sql[$i];
+            $next = $i + 1 < $length ? $sql[$i + 1] : '';
+
+            if ($inLineComment) {
+                if ($ch === "\n") {
+                    $inLineComment = false;
+                }
+
+                continue;
+            }
+
+            if ($inBlockComment) {
+                if ($ch === '*' && $next === '/') {
+                    $inBlockComment = false;
+                    $i++;
+                }
+
+                continue;
+            }
+
+            if (! $inSingleQuote && ! $inDoubleQuote && ! $inBacktick) {
+                if ($ch === '-' && $next === '-') {
+                    $inLineComment = true;
+                    $i++;
+
+                    continue;
+                }
+
+                if ($ch === '/' && $next === '*') {
+                    $inBlockComment = true;
+                    $i++;
+
+                    continue;
+                }
+
+                if ($ch === ';') {
+                    $trimmed = trim($buffer);
+                    if ($trimmed !== '') {
+                        $statements[] = $trimmed;
+                    }
+                    $buffer = '';
+
+                    continue;
+                }
+            }
+
+            if ($inSingleQuote) {
+                if ($backslashEscapes && $ch === '\\' && $next !== '') {
+                    $buffer .= $ch.$next;
+                    $i++;
+
+                    continue;
+                }
+
+                if ($ch === "'") {
+                    if ($next === "'") {
+                        $buffer .= "''";
+                        $i++;
+
+                        continue;
+                    }
+                    $inSingleQuote = false;
+                }
+            } elseif ($inDoubleQuote) {
+                if ($backslashEscapes && $ch === '\\' && $next !== '') {
+                    $buffer .= $ch.$next;
+                    $i++;
+
+                    continue;
+                }
+
+                if ($ch === '"') {
+                    $inDoubleQuote = false;
+                }
+            } elseif ($inBacktick) {
+                if ($ch === '`') {
+                    $inBacktick = false;
+                }
+            } else {
+                if ($ch === "'") {
+                    $inSingleQuote = true;
+                } elseif ($ch === '"') {
+                    $inDoubleQuote = true;
+                } elseif ($ch === '`') {
+                    $inBacktick = true;
+                }
+            }
+
+            $buffer .= $ch;
+        }
+
+        $trailing = trim($buffer);
+        if ($trailing !== '') {
+            $statements[] = $trailing;
+        }
+
+        return $statements;
+    }
+
+    /**
+     * @param  list<string>  $errors
+     * @return array{
+     *     valid: bool,
+     *     filename: string,
+     *     backup_type: string,
+     *     base_backup: string|null,
+     *     tables_verified: int,
+     *     total_records_verified: int,
+     *     duration_seconds: float,
+     *     rto_seconds: int,
+     *     within_rto: bool,
+     *     tested_at: string,
+     *     errors: list<string>
+     * }
+     */
+    private function finalizeRestoreTestReport(
+        bool $valid,
+        string $filename,
+        string $backupType,
+        ?string $baseBackup,
+        int $tablesVerified,
+        int $totalRecordsVerified,
+        float $startedAt,
+        int $rtoSeconds,
+        string $testedAt,
+        array $errors,
+    ): array {
+        $durationSeconds = round(microtime(true) - $startedAt, 3);
+        $withinRto = $valid && $durationSeconds <= $rtoSeconds;
+
+        $report = [
+            'valid' => $valid,
+            'filename' => $filename,
+            'backup_type' => $backupType,
+            'base_backup' => $baseBackup,
+            'tables_verified' => $tablesVerified,
+            'total_records_verified' => $totalRecordsVerified,
+            'duration_seconds' => $durationSeconds,
+            'rto_seconds' => $rtoSeconds,
+            'within_rto' => $withinRto,
+            'tested_at' => $testedAt,
+            'errors' => $errors,
+        ];
+
+        try {
+            $stored = $report;
+            $stored['signature'] = $this->signManifest($report, $this->signingKey());
+            $disk = Storage::disk((string) config('library.backup.schedule_disk', 'local'));
+            $disk->put(self::RESTORE_STATUS_FILENAME, (string) json_encode($stored, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        } catch (Throwable) {
+            // Abaikan bila penyimpanan status tidak tersedia
+        }
+
+        return $report;
     }
 
     /**
@@ -936,7 +1883,7 @@ class BackupService
     private function readManifestFromStorage(string $storagePath, int $sizeBytes, int $lastModifiedTimestamp): ?array
     {
         $passwordHash = substr(hash('sha256', $this->archivePassword()), 0, 12);
-        $cacheKey = 'backup_meta:v2:'.sha1("{$storagePath}:{$sizeBytes}:{$lastModifiedTimestamp}:{$passwordHash}");
+        $cacheKey = 'backup_meta:v3:'.sha1("{$storagePath}:{$sizeBytes}:{$lastModifiedTimestamp}:{$passwordHash}");
 
         try {
             /** @var array<string, mixed>|null $cached */
@@ -999,6 +1946,8 @@ class BackupService
                 'cover_files_count' => (int) ($decoded['cover_files_count'] ?? 0),
                 'created_at' => isset($decoded['created_at']) ? (string) $decoded['created_at'] : null,
                 'created_by' => (string) ($decoded['created_by'] ?? 'system'),
+                'base_backup' => isset($decoded['base_backup']) ? (string) $decoded['base_backup'] : null,
+                'signing_key_scope' => (string) ($decoded['signing_key_scope'] ?? 'app_key'),
             ];
 
             try {
@@ -1116,12 +2065,12 @@ class BackupService
         return is_string($candidate) && $candidate !== '' && is_file($candidate) ? $candidate : null;
     }
 
-    private function archivePassword(): string
+    public function archivePassword(): string
     {
         return trim((string) config('library.backup.archive_password', ''));
     }
 
-    private function createTempFilePath(string $prefix): string
+    public function createTempFilePath(string $prefix): string
     {
         $privateTempDir = storage_path('app/private/temp');
         if (! is_dir($privateTempDir)) {
@@ -1140,7 +2089,7 @@ class BackupService
         return $tempFile;
     }
 
-    private function formatBytes(int $bytes): string
+    public function formatBytes(int $bytes): string
     {
         if ($bytes < 1024) {
             return $bytes.' B';

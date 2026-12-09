@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Services\ActivityLogger;
+use App\Services\BackupAlertService;
 use App\Services\BackupService;
 use Illuminate\Console\Command;
 use Throwable;
@@ -26,7 +27,7 @@ class VerifyBackupCommand extends Command
      */
     protected $description = 'Verifikasi integritas SHA-256 dan keaslian manifest HMAC arsip backup (NIST SP 800-53 CP-9(1))';
 
-    public function handle(BackupService $backupService): int
+    public function handle(BackupService $backupService, BackupAlertService $alertService): int
     {
         $pathOption = $this->option('path');
         $hashOption = $this->option('hash');
@@ -87,10 +88,12 @@ class VerifyBackupCommand extends Command
                 description: "Verifikasi integritas gagal pada arsip {$targetLabel}: {$errorSummary}",
             );
 
+            $alertService->notifyFailure('backup.verify', $errorSummary, ['filename' => $targetLabel]);
             $this->error("Integritas arsip [{$targetLabel}] TIDAK VALID: {$errorSummary}");
 
             return self::FAILURE;
         } catch (Throwable $e) {
+            $alertService->notifyFailure('backup.verify', $e->getMessage());
             $this->error('Gagal memverifikasi backup: '.$e->getMessage());
 
             return self::FAILURE;

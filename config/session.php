@@ -32,9 +32,13 @@ return [
     |
     */
 
-    'lifetime' => (int) env('SESSION_LIFETIME', 120),
+    'lifetime' => (int) env('SESSION_LIFETIME', 30),
 
     'expire_on_close' => env('SESSION_EXPIRE_ON_CLOSE', false),
+
+    'absolute_lifetime' => max(1, (int) env('SESSION_ABSOLUTE_LIFETIME', 480)),
+
+    'bind_user_agent' => (bool) env('SESSION_BIND_USER_AGENT', true),
 
     /*
     |--------------------------------------------------------------------------

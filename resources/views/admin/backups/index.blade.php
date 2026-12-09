@@ -1,5 +1,19 @@
 <x-app-layout title="Cadangan Data" header="Cadangan Data">
     <div class="space-y-6">
+        {{-- Peringatan Kepatuhan RPO / Uji Restore --}}
+        @if ($health['rpo_breached'])
+            <div class="rtb-card rounded-2xl p-4 border border-amber-300 bg-amber-50/70 text-xs text-amber-900 flex items-start gap-3">
+                <span class="font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md bg-amber-200/80 text-amber-900 shrink-0">RPO</span>
+                <p>
+                    @if ($health['latest_backup_age_hours'] === null)
+                        Belum ada arsip cadangan yang tersedia. Target RPO sistem adalah maksimal {{ $health['rpo_hours'] }} jam.
+                    @else
+                        Usia cadangan terbaru ({{ $health['latest_backup_age_hours'] }} jam) telah melampaui batas RPO {{ $health['rpo_hours'] }} jam. Segera buat atau periksa jadwal cadangan.
+                    @endif
+                </p>
+            </div>
+        @endif
+
         {{-- Ringkasan Pengaturan Cadangan --}}
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div class="rtb-reveal rtb-stagger-1 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
@@ -21,19 +35,19 @@
 
             <div class="rtb-reveal rtb-stagger-2 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                 <div>
-                    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Keamanan Arsip</p>
+                    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Keamanan &amp; 3-2-1</p>
                     <p class="mt-2 font-serif text-xl font-semibold text-slate-900">
                         @if ($policy['encryption_enabled'])
-                            <span class="text-emerald-700">Terenkripsi</span>
+                            <span class="text-emerald-700">AES-256</span>
                         @else
                             <span>Standar</span>
                         @endif
                     </p>
                     <p class="mt-1 text-xs text-slate-500">
-                        @if ($policy['encryption_enabled'])
-                            Arsip dilindungi kata sandi.
+                        @if ($health['offsite_configured'])
+                            Offsite: {{ $health['offsite_replicated_count'] }} arsip ({{ $health['offsite_immutable'] ? 'Immutable' : 'Aktif' }}).
                         @else
-                            Enkripsi arsip belum diaktifkan.
+                            {{ $policy['encryption_enabled'] ? 'Arsip terenkripsi + ' : '' }}{{ $health['dedicated_signing_key'] ? 'Signing key terpisah.' : 'Signing key APP_KEY.' }}
                         @endif
                     </p>
                 </div>
@@ -46,9 +60,26 @@
 
             <div class="rtb-reveal rtb-stagger-3 rtb-card rtb-card-hover rounded-2xl p-5 flex items-start justify-between gap-4">
                 <div>
-                    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Pemeriksaan File</p>
-                    <p class="mt-2 font-serif text-xl font-semibold text-slate-900">Tersedia</p>
-                    <p class="mt-1 text-xs text-slate-500">Keutuhan arsip dapat diperiksa kapan saja.</p>
+                    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Uji Restore &amp; RTO</p>
+                    @php
+                        $rt = $health['restore_test'];
+                    @endphp
+                    <p class="mt-2 font-serif text-xl font-semibold text-slate-900">
+                        @if (is_array($rt) && ($rt['valid'] ?? false))
+                            <span class="text-emerald-700">{{ $rt['duration_seconds'] }} dtk</span>
+                        @elseif (is_array($rt))
+                            <span class="text-rose-700">Gagal</span>
+                        @else
+                            <span class="text-amber-700">Belum Diuji</span>
+                        @endif
+                    </p>
+                    <p class="mt-1 text-xs text-slate-500">
+                        @if (is_array($rt) && !empty($rt['tested_at']))
+                            Target RTO {{ $health['rto_hours'] }} jam &bull; {{ \Illuminate\Support\Carbon::parse($rt['tested_at'])->format('d M H:i') }} WIB.
+                        @else
+                            Target RTO maks. {{ $health['rto_hours'] }} jam (uji mingguan).
+                        @endif
+                    </p>
                 </div>
                 <span class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 shrink-0">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -64,7 +95,7 @@
                         Maks. {{ $policy['max_backups'] }} Arsip
                     </p>
                     <p class="mt-1 text-xs text-slate-500">
-                        Disimpan hingga {{ $policy['retention_days'] }} hari.
+                        Disimpan hingga {{ $policy['retention_days'] }} hari (RPO {{ $health['rpo_hours'] }}j).
                     </p>
                 </div>
                 <span class="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0">
@@ -74,6 +105,33 @@
                 </span>
             </div>
         </div>
+
+        {{-- Laporan Hasil Uji Restore Terisolasi --}}
+        @if (session('restore_test_report'))
+            @php
+                $rtReport = session('restore_test_report');
+            @endphp
+            <div class="rtb-card rounded-2xl p-5 border {{ $rtReport['valid'] ? 'border-emerald-200 bg-emerald-50/40' : 'border-rose-200 bg-rose-50/40' }}">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div>
+                        <p class="text-xs font-semibold uppercase tracking-wider {{ $rtReport['valid'] ? 'text-emerald-700' : 'text-rose-700' }}">
+                            Hasil Uji Restore Terisolasi
+                        </p>
+                        <p class="mt-0.5 font-mono text-sm font-semibold text-slate-900">{{ $rtReport['filename'] }}</p>
+                    </div>
+                    <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold {{ $rtReport['valid'] ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-rose-100 text-rose-800 border border-rose-200' }}">
+                        {{ $rtReport['valid'] ? "TERPULIHKAN ({$rtReport['tables_verified']} tabel, {$rtReport['total_records_verified']} baris, {$rtReport['duration_seconds']} dtk)" : 'UJI RESTORE GAGAL' }}
+                    </span>
+                </div>
+                @if (!empty($rtReport['errors']))
+                    <ul class="mt-3 list-disc list-inside space-y-1 text-xs text-rose-700">
+                        @foreach ($rtReport['errors'] as $err)
+                            <li>{{ $err }}</li>
+                        @endforeach
+                    </ul>
+                @endif
+            </div>
+        @endif
 
         {{-- Laporan Hasil Pemeriksaan Hash & Keaslian --}}
         @if (session('verification_report'))
@@ -185,12 +243,23 @@
                 <div class="flex flex-wrap items-center gap-2.5">
                     <form method="POST" action="{{ route('admin.backups.store') }}" class="inline">
                         @csrf
+                        <input type="hidden" name="type" value="full">
                         <button type="submit"
                                 class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5m8.25 3v6.75m0 0l-3-3m3 3l3-3M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" />
                             </svg>
                             <span>Buat Cadangan</span>
+                        </button>
+                    </form>
+
+                    <form method="POST" action="{{ route('admin.backups.store') }}" class="inline">
+                        @csrf
+                        <input type="hidden" name="type" value="diff">
+                        <button type="submit"
+                                class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200"
+                                title="Cadangkan perubahan sejak Full backup terakhir">
+                            <span>Buat Differential</span>
                         </button>
                     </form>
 
@@ -211,6 +280,7 @@
         {{-- Panel Pengaturan Jadwal Otomatis --}}
         @php
             $currentBackupFreq = old('backup_frequency', $scheduleData['backup']['frequency']);
+            $currentBackupStrategy = old('backup_strategy', $scheduleData['backup']['strategy'] ?? 'full_plus_diff');
         @endphp
         <div class="rtb-reveal rtb-stagger-6 rtb-card rounded-2xl p-5 sm:p-6">
             <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
@@ -251,6 +321,19 @@
                             <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
                                 Wajib Aktif
                             </span>
+                        </div>
+
+                        <div>
+                            <label for="backup_strategy" class="block text-xs font-medium text-slate-600">Strategi Backup</label>
+                            <select id="backup_strategy"
+                                    name="backup_strategy"
+                                    class="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs shadow-sm">
+                                <option value="full_plus_diff" @selected($currentBackupStrategy === 'full_plus_diff')>Full Mingguan + Differential Harian</option>
+                                <option value="full_only" @selected($currentBackupStrategy === 'full_only')>Full Setiap Jadwal</option>
+                            </select>
+                            @error('backup_strategy')
+                                <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
+                            @enderror
                         </div>
 
                         <div>
@@ -454,11 +537,24 @@
                         @forelse ($backups as $backup)
                             <tr>
                                 <td class="px-5 py-4">
-                                    <div class="font-mono text-xs font-semibold text-slate-900">
-                                        {{ $backup['filename'] }}
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="font-mono text-xs font-semibold text-slate-900">
+                                            {{ $backup['filename'] }}
+                                        </span>
+                                        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase {{ $backup['backup_type'] === 'diff' ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' : 'bg-slate-100 text-slate-700 border border-slate-200' }}">
+                                            {{ $backup['backup_type'] }}
+                                        </span>
+                                        @if (!empty($backup['offsite_replicated']))
+                                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                Offsite 3-2-1
+                                            </span>
+                                        @endif
                                     </div>
                                     <div class="mt-0.5 text-xs text-slate-500">
                                         {{ $backup['created_at']->format('d M Y H:i:s') }} WIB &bull; oleh {{ $backup['created_by'] }}
+                                        @if (!empty($backup['base_backup']))
+                                            &bull; Basis: <span class="font-mono">{{ $backup['base_backup'] }}</span>
+                                        @endif
                                     </div>
                                     @if (!empty($backup['sha256']))
                                         <div class="mt-1 flex items-center gap-1.5">
@@ -502,6 +598,15 @@
                                             </button>
                                         </form>
 
+                                        <form method="POST" action="{{ route('admin.backups.restore-test', $backup['filename']) }}" class="inline">
+                                            @csrf
+                                            <button type="submit"
+                                                    class="px-2.5 py-1.5 rounded-lg text-xs font-medium text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200"
+                                                    title="Uji restore aktual pada basis data terisolasi">
+                                                Uji Restore
+                                            </button>
+                                        </form>
+
                                         <a href="{{ route('admin.backups.checksum', $backup['filename']) }}"
                                            class="px-2.5 py-1.5 rounded-lg text-xs font-mono font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200"
                                            title="Unduh file checksum SHA-256">
@@ -514,16 +619,18 @@
                                             Unduh
                                         </a>
 
-                                        <form method="POST" action="{{ route('admin.backups.destroy', $backup['filename']) }}"
-                                              class="inline"
-                                              data-confirm="Hapus arsip {{ $backup['filename'] }} secara permanen?">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit"
-                                                    class="px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200">
-                                                Hapus
-                                            </button>
-                                        </form>
+                                        @if ($allowUiDelete)
+                                            <form method="POST" action="{{ route('admin.backups.destroy', $backup['filename']) }}"
+                                                  class="inline"
+                                                  data-confirm="Hapus arsip {{ $backup['filename'] }} secara permanen?">
+                                                @csrf
+                                                @method('DELETE')
+                                                <button type="submit"
+                                                        class="px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200">
+                                                    Hapus
+                                                </button>
+                                            </form>
+                                        @endif
                                     </div>
                                 </td>
                             </tr>

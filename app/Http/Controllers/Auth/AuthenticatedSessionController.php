@@ -32,6 +32,17 @@ class AuthenticatedSessionController extends Controller
 
         $user = $request->user();
 
+        $request->session()->put([
+            'auth.session_started_at' => now()->getTimestamp(),
+            'auth.user_agent_hash' => hash('sha256', (string) $request->userAgent()),
+            'auth.session_user_id' => $user?->getAuthIdentifier(),
+        ]);
+
+        if ($user !== null) {
+            $user->last_login_at = now();
+            $user->save();
+        }
+
         ActivityLogger::record(
             action: 'auth.login',
             description: 'Pengguna berhasil masuk.',

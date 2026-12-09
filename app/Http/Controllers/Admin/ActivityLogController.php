@@ -4,12 +4,17 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
+use App\Services\AuditArchiveService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
 class ActivityLogController extends Controller
 {
+    public function __construct(
+        private readonly AuditArchiveService $auditArchiveService,
+    ) {}
+
     public function index(Request $request): View
     {
         Gate::authorize('viewAny', ActivityLog::class);
@@ -59,6 +64,7 @@ class ActivityLogController extends Controller
         return view('admin.audit-logs.index', [
             'logs' => $logs,
             'availableActions' => $availableActions,
+            'retentionPolicy' => $this->auditArchiveService->getRetentionPolicy(),
             'filters' => [
                 'search' => $search,
                 'action' => $actionFilter,

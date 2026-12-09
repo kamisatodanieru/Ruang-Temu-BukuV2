@@ -129,6 +129,9 @@
                                 @if ($loan->fine->paid_at)
                                     <p class="text-xs text-emerald-700 mt-0.5 font-mono">Dibayar pada {{ $loan->fine->paid_at->format('d M Y H:i') }}</p>
                                 @endif
+                                @if ($loan->fine->isPayable())
+                                    <p class="text-xs text-slate-500">Pembayaran denda hanya tersedia secara daring melalui QRIS.</p>
+                                @endif
                             </div>
 
                             @if ($loan->fine->isPayable())
@@ -136,7 +139,7 @@
                                         id="pay-fine-button"
                                         data-pay-url="{{ route('member.fines.pay', $loan->fine) }}"
                                         class="px-5 py-2.5 rounded-xl text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm transition">
-                                    {{ $loan->fine->paid_amount > 0 ? 'Bayar Sisa Denda ('.$loan->fine->formattedRemainingAmount().')' : 'Bayar Denda' }}
+                                    {{ $loan->fine->paid_amount > 0 ? 'Bayar Sisa Denda via QRIS ('.$loan->fine->formattedRemainingAmount().')' : 'Bayar Denda via QRIS' }}
                                 </button>
                             @endif
                         </div>

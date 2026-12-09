@@ -43,6 +43,8 @@ class BackupController extends Controller
         return view('admin.backups.index', [
             'backups' => $backups,
             'policy' => $policy,
+            'health' => $this->backupService->getHealthSummary($backups),
+            'allowUiDelete' => (bool) config('library.backup.allow_ui_delete', true),
             'scheduleData' => $this->backupScheduleService->getScheduleViewData(),
             'daysOfWeek' => BackupScheduleService::DAYS_OF_WEEK,
         ]);
@@ -52,14 +54,20 @@ class BackupController extends Controller
     {
         Gate::authorize('manage-backups');
 
+        $validated = $request->validate([
+            'type' => ['nullable', 'string', 'in:full,diff,db'],
+        ]);
+        $type = (string) ($validated['type'] ?? 'full');
+
         try {
-            $result = $this->backupService->createBackup('full', $request->user());
+            $result = $this->backupService->createBackup($type, $request->user());
             $pruned = $this->backupService->pruneOldBackups();
 
             $encLabel = $result['encrypted'] ? 'Terenkripsi' : 'Standar';
+            $offsiteSuffix = $result['offsite_replicated'] ? " + Offsite ({$result['offsite_disk']})" : '';
             ActivityLogger::record(
                 action: 'backup.created',
-                description: "Membuat cadangan {$result['filename']} ({$encLabel}).",
+                description: "Membuat cadangan {$result['filename']} (Tipe: {$result['backup_type']}, {$encLabel}{$offsiteSuffix}).",
                 subject: null,
                 actor: $request->user(),
                 request: $request,
@@ -204,6 +212,10 @@ class BackupController extends Controller
     {
         Gate::authorize('manage-backups');
 
+        if (! (bool) config('library.backup.allow_ui_delete', true)) {
+            abort(403, 'Penghapusan arsip backup melalui antarmuka web dinonaktifkan oleh kebijakan keamanan.');
+        }
+
         if (! $this->backupService->isValidFilename($filename) || ! $this->backupService->backupExists($filename)) {
             abort(404);
         }
@@ -256,18 +268,74 @@ class BackupController extends Controller
             ->with('success', 'Berhasil membersihkan '.count($pruned).' arsip lama.');
     }
 
+    public function testRestore(Request $request, string $filename): RedirectResponse
+    {
+        Gate::authorize('manage-backups');
+
+        if (! $this->backupService->isValidFilename($filename) || ! $this->backupService->backupExists($filename)) {
+            abort(404);
+        }
+
+        try {
+            $report = $this->backupService->testRestore($filename);
+
+            if ($report['valid']) {
+                ActivityLogger::record(
+                    action: 'backup.restore_tested',
+                    description: "Uji restore terisolasi berhasil pada {$filename} ({$report['tables_verified']} tabel, {$report['total_records_verified']} baris, {$report['duration_seconds']}s).",
+                    subject: null,
+                    actor: $request->user(),
+                    request: $request,
+                );
+
+                return redirect()
+                    ->route('admin.backups.index')
+                    ->with('success', "Uji restore arsip {$filename} berhasil ({$report['tables_verified']} tabel, {$report['total_records_verified']} baris dalam {$report['duration_seconds']} detik).")
+                    ->with('restore_test_report', $report);
+            }
+
+            $errorSummary = implode(' ', $report['errors']);
+            ActivityLogger::record(
+                action: 'backup.restore_test_failed',
+                description: "Uji restore gagal pada {$filename}: {$errorSummary}",
+                subject: null,
+                actor: $request->user(),
+                request: $request,
+            );
+
+            return redirect()
+                ->route('admin.backups.index')
+                ->with('error', "Uji restore arsip {$filename} gagal: {$errorSummary}")
+                ->with('restore_test_report', $report);
+        } catch (Throwable $e) {
+            ActivityLogger::record(
+                action: 'backup.restore_test_failed',
+                description: "Uji restore gagal dijalankan untuk {$filename}: {$e->getMessage()}",
+                subject: null,
+                actor: $request->user(),
+                request: $request,
+            );
+
+            return redirect()
+                ->route('admin.backups.index')
+                ->with('error', 'Uji restore gagal dijalankan: '.$e->getMessage());
+        }
+    }
+
     public function updateSchedule(Request $request): RedirectResponse
     {
         Gate::authorize('manage-backups');
 
         $validated = $request->validate([
             'auto_prune' => ['nullable', 'boolean'],
+            'backup_strategy' => ['nullable', 'string', 'in:'.implode(',', BackupScheduleService::BACKUP_STRATEGIES)],
             'backup_frequency' => ['required', 'string', 'in:'.implode(',', BackupScheduleService::BACKUP_FREQUENCIES)],
             'backup_time' => ['required', 'string', 'regex:/^(?:[01]\d|2[0-3]):[0-5]\d$/'],
             'backup_day_of_week' => ['required', 'integer', 'between:0,6'],
             'backup_day_of_month' => ['required', 'integer', 'between:1,28'],
             'verify_time' => ['required', 'string', 'regex:/^(?:[01]\d|2[0-3]):[0-5]\d$/'],
         ], [
+            'backup_strategy.in' => 'Strategi cadangan otomatis tidak valid.',
             'backup_frequency.in' => 'Frekuensi cadangan otomatis tidak valid.',
             'backup_time.regex' => 'Format jam cadangan otomatis harus HH:MM (00:00–23:59).',
             'backup_day_of_week.between' => 'Hari cadangan otomatis harus antara Minggu hingga Sabtu.',
@@ -275,10 +343,14 @@ class BackupController extends Controller
             'verify_time.regex' => 'Format jam verifikasi otomatis harus HH:MM (00:00–23:59).',
         ]);
 
+        $currentSchedule = $this->backupScheduleService->getSchedule();
+        $strategy = (string) ($validated['backup_strategy'] ?? $currentSchedule['backup']['strategy'] ?? 'full_plus_diff');
+
         $this->backupScheduleService->saveSchedule([
             'auto_prune' => $request->boolean('auto_prune'),
             'backup' => [
                 'enabled' => true,
+                'strategy' => $strategy,
                 'frequency' => $validated['backup_frequency'],
                 'time' => $validated['backup_time'],
                 'day_of_week' => (int) $validated['backup_day_of_week'],

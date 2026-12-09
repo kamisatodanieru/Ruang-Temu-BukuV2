@@ -54,4 +54,12 @@ class UserPolicy
     {
         return $actor->isAdmin() && $actor->id !== $target->id;
     }
+
+    /**
+     * Hanya Admin yang dapat meninjau akses akun pengguna lain (tidak boleh self-certification).
+     */
+    public function reviewAccess(User $actor, User $target): bool
+    {
+        return $actor->isAdmin() && $actor->id !== $target->id;
+    }
 }

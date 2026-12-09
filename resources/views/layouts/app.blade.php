@@ -417,7 +417,7 @@
                     </a>
                 @endif
 
-                @if ($authUser?->isAdmin() || $authUser?->isPetugas())
+                @if ($authUser?->isPetugas())
                     <div class="pt-5 pb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-stone-400/80">
                         Layanan
                     </div>

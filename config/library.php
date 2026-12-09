@@ -18,6 +18,8 @@ return [
 
     'fine_per_day' => (int) env('LIBRARY_FINE_PER_DAY', 1000),
 
+    'dormant_days' => max(1, (int) env('LIBRARY_DORMANT_DAYS', 90)),
+
     /*
     |--------------------------------------------------------------------------
     | Kebijakan Backup & Pemulihan Sistem (ISO/IEC 27001 A.8.13 & NIST CP-9)
@@ -31,17 +33,28 @@ return [
     'backup' => [
         'disk' => env('BACKUP_DISK', 'local'),
         'directory' => env('BACKUP_DIRECTORY', 'backups'),
+        'offsite_disk' => env('BACKUP_OFFSITE_DISK', ''),
+        'offsite_directory' => env('BACKUP_OFFSITE_DIRECTORY', 'backups'),
+        'offsite_immutable' => (bool) env('BACKUP_OFFSITE_IMMUTABLE', true),
+        'db_connection' => env('BACKUP_DB_CONNECTION', ''),
+        'restore_test_connection' => env('BACKUP_RESTORE_TEST_CONNECTION', ''),
+        'restore_test_max_age_days' => max(1, (int) env('BACKUP_RESTORE_TEST_MAX_AGE_DAYS', 30)),
+        'allow_ui_delete' => (bool) env('BACKUP_ALLOW_UI_DELETE', true),
+        'alert_email' => env('BACKUP_ALERT_EMAIL', ''),
+        'alert_webhook_url' => env('BACKUP_ALERT_WEBHOOK_URL', ''),
         'rpo_hours' => (int) env('BACKUP_RPO_HOURS', 24),
         'rto_hours' => (int) env('BACKUP_RTO_HOURS', 4),
         'retention_days' => (int) env('BACKUP_RETENTION_DAYS', 30),
         'max_backups' => (int) env('BACKUP_MAX_FILES', 10),
         'archive_password' => env('BACKUP_ARCHIVE_PASSWORD'),
+        'signing_key' => env('BACKUP_SIGNING_KEY', ''),
         'require_encryption' => (bool) env('BACKUP_REQUIRE_ENCRYPTION', env('APP_ENV') === 'production'),
         'schedule_disk' => env('BACKUP_SCHEDULE_DISK', 'local'),
         'schedule' => [
             'auto_prune' => true,
             'backup' => [
                 'enabled' => true,
+                'strategy' => env('BACKUP_SCHEDULE_STRATEGY', 'full_plus_diff'),
                 'frequency' => 'daily',
                 'time' => '02:00',
                 'day_of_week' => 0,
@@ -74,6 +87,16 @@ return [
             'job_batches',
             'failed_jobs',
         ],
+    ],
+
+    'audit' => [
+        'hot_retention_days' => max(1, (int) env('AUDIT_HOT_RETENTION_DAYS', 90)),
+        'cold_retention_days' => max(365, (int) env('AUDIT_COLD_RETENTION_DAYS', 365)),
+        'archive_disk' => env('AUDIT_ARCHIVE_DISK', 'audit_archive'),
+        'archive_directory' => env('AUDIT_ARCHIVE_DIRECTORY', 'audit-logs'),
+        'archiver_db_connection' => env('AUDIT_ARCHIVER_DB_CONNECTION', ''),
+        'siem_enabled' => (bool) env('AUDIT_SIEM_ENABLED', false),
+        'siem_channel' => env('AUDIT_SIEM_CHANNEL', 'audit_siem'),
     ],
 
     'reports' => [

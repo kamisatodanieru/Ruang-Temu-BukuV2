@@ -90,8 +90,8 @@ Route::middleware(['auth', 'active'])->group(function () {
         ->middleware('throttle:10,1')
         ->name('member.fines.pay');
 
-    // Route Pelayanan Peminjaman untuk Petugas & Admin
-    Route::middleware('role:admin,petugas')
+    // Route Pelayanan Peminjaman khusus Petugas (Segregation of Duties: Admin tidak memproses sirkulasi harian)
+    Route::middleware('role:petugas')
         ->prefix('loans')
         ->name('staff.loans.')
         ->group(function () {
@@ -106,12 +106,6 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::patch('{loan}/return', [StaffLoanController::class, 'returnBook'])
                 ->middleware('throttle:30,1')
                 ->name('return');
-            Route::patch('fines/{fine}/pay-cash', [StaffLoanController::class, 'payFineCash'])
-                ->middleware('throttle:30,1')
-                ->name('fines.pay-cash');
-            Route::patch('fines/{fine}/waive', [StaffLoanController::class, 'waiveFine'])
-                ->middleware('throttle:30,1')
-                ->name('fines.waive');
         });
 
     // Route Administrasi khusus Admin
@@ -161,6 +155,9 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::patch('users/{user}/toggle-status', [AdminUserController::class, 'toggleStatus'])
                 ->middleware('throttle:30,1')
                 ->name('users.toggle-status');
+            Route::post('users/{user}/review', [AdminUserController::class, 'reviewAccess'])
+                ->middleware('throttle:30,1')
+                ->name('users.review');
 
             Route::get('reports', [AdminReportController::class, 'index'])->name('reports.index');
             Route::get('reports/export', [AdminReportController::class, 'exportCsv'])
@@ -189,6 +186,10 @@ Route::middleware(['auth', 'active'])->group(function () {
                 ->where('filename', '[^/]+')
                 ->middleware('throttle:10,1')
                 ->name('backups.verify');
+            Route::post('backups/{filename}/restore-test', [AdminBackupController::class, 'testRestore'])
+                ->where('filename', '[^/]+')
+                ->middleware('throttle:5,1')
+                ->name('backups.restore-test');
             Route::get('backups/{filename}/checksum', [AdminBackupController::class, 'checksum'])
                 ->where('filename', '[^/]+')
                 ->middleware('throttle:20,1')

@@ -24,6 +24,14 @@ class BackupScheduleService
     ];
 
     /**
+     * @var list<string>
+     */
+    public const BACKUP_STRATEGIES = [
+        'full_plus_diff',
+        'full_only',
+    ];
+
+    /**
      * @var array<int, string>
      */
     public const DAYS_OF_WEEK = [
@@ -46,7 +54,7 @@ class BackupScheduleService
     /**
      * @return array{
      *     auto_prune: bool,
-     *     backup: array{enabled: bool, frequency: string, time: string, day_of_week: int, day_of_month: int},
+     *     backup: array{enabled: bool, strategy: string, frequency: string, time: string, day_of_week: int, day_of_month: int},
      *     verify: array{enabled: bool, time: string},
      *     updated_at: string|null,
      *     updated_by: string|null
@@ -58,6 +66,7 @@ class BackupScheduleService
             'auto_prune' => (bool) config('library.backup.schedule.auto_prune', true),
             'backup' => [
                 'enabled' => true,
+                'strategy' => (string) config('library.backup.schedule.backup.strategy', 'full_plus_diff'),
                 'frequency' => (string) config('library.backup.schedule.backup.frequency', 'daily'),
                 'time' => (string) config('library.backup.schedule.backup.time', '02:00'),
                 'day_of_week' => (int) config('library.backup.schedule.backup.day_of_week', 0),
@@ -77,7 +86,7 @@ class BackupScheduleService
      *
      * @return array{
      *     auto_prune: bool,
-     *     backup: array{enabled: bool, frequency: string, time: string, day_of_week: int, day_of_month: int},
+     *     backup: array{enabled: bool, strategy: string, frequency: string, time: string, day_of_week: int, day_of_month: int},
      *     verify: array{enabled: bool, time: string},
      *     updated_at: string|null,
      *     updated_by: string|null
@@ -106,7 +115,17 @@ class BackupScheduleService
             unset($payloadWithoutSignature['signature']);
 
             $expectedSignature = $this->signPayload($payloadWithoutSignature);
-            if ($providedSignature === '' || ! hash_equals($expectedSignature, $providedSignature)) {
+            $valid = $providedSignature !== '' && hash_equals($expectedSignature, $providedSignature);
+
+            // Kompatibilitas file jadwal lama yang ditandatangani APP_KEY sebelum BACKUP_SIGNING_KEY dikonfigurasi
+            if (! $valid
+                && ! array_key_exists('signing_key_scope', $payloadWithoutSignature)
+                && app(BackupService::class)->isDedicatedSigningKeyConfigured()) {
+                $legacySig = $this->signPayload($payloadWithoutSignature, (string) config('app.key', 'ruang-temu-buku-schedule-key'));
+                $valid = $providedSignature !== '' && hash_equals($legacySig, $providedSignature);
+            }
+
+            if (! $valid) {
                 try {
                     Log::warning('Tanda tangan konfigurasi jadwal backup tidak valid; menggunakan jadwal bawaan.');
                 } catch (Throwable) {
@@ -128,7 +147,7 @@ class BackupScheduleService
      * @param  array<string, mixed>  $input
      * @return array{
      *     auto_prune: bool,
-     *     backup: array{enabled: bool, frequency: string, time: string, day_of_week: int, day_of_month: int},
+     *     backup: array{enabled: bool, strategy: string, frequency: string, time: string, day_of_week: int, day_of_month: int},
      *     verify: array{enabled: bool, time: string},
      *     updated_at: string|null,
      *     updated_by: string|null
@@ -139,12 +158,15 @@ class BackupScheduleService
         $payload = $this->sanitizePayload($input);
         $payload['updated_at'] = now()->toIso8601String();
         $payload['updated_by'] = $actor?->email ?? 'admin';
+        $payload['signing_key_scope'] = app(BackupService::class)->isDedicatedSigningKeyConfigured() ? 'dedicated' : 'app_key';
 
         $stored = $payload;
         $stored['signature'] = $this->signPayload($payload);
 
         $json = (string) json_encode($stored, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
         Storage::disk($this->scheduleDisk())->put(self::STORAGE_FILENAME, $json);
+
+        unset($payload['signing_key_scope']);
 
         return $payload;
     }
@@ -154,7 +176,7 @@ class BackupScheduleService
      *
      * @return array{
      *     auto_prune: bool,
-     *     backup: array{enabled: bool, frequency: string, time: string, day_of_week: int, day_of_month: int},
+     *     backup: array{enabled: bool, strategy: string, frequency: string, time: string, day_of_week: int, day_of_month: int},
      *     verify: array{enabled: bool, time: string},
      *     updated_at: string|null,
      *     updated_by: string|null
@@ -194,6 +216,16 @@ class BackupScheduleService
             'monthly' => "{$minute} {$hour} {$dayOfMonth} * *",
             default => "{$minute} {$hour} * * *",
         };
+    }
+
+    public function buildDifferentialCronExpression(string $time, int $fullDayOfWeek = 0): string
+    {
+        $safeTime = $this->normalizeTime($time, '02:00');
+        [$hour, $minute] = array_map('intval', explode(':', $safeTime));
+        $fullDayOfWeek = max(0, min(6, $fullDayOfWeek));
+        $diffDays = array_values(array_filter(range(0, 6), static fn (int $d): bool => $d !== $fullDayOfWeek));
+
+        return "{$minute} {$hour} * * ".implode(',', $diffDays);
     }
 
     public function nextRunAt(string $cronExpression): Carbon
@@ -255,12 +287,14 @@ class BackupScheduleService
 
         $backupNext = $this->nextRunAt($backupCron);
         $verifyNext = $this->nextRunAt($verifyCron);
-        $backupSummary = $this->describeTask(
-            $cfg['backup']['frequency'],
-            $cfg['backup']['time'],
-            $cfg['backup']['day_of_week'],
-            $cfg['backup']['day_of_month'],
-        );
+        $backupSummary = ($cfg['backup']['strategy'] === 'full_plus_diff' && $cfg['backup']['frequency'] === 'daily')
+            ? 'Full '.(self::DAYS_OF_WEEK[$cfg['backup']['day_of_week']] ?? 'Minggu')." + Differential harian pukul {$cfg['backup']['time']} WIB"
+            : $this->describeTask(
+                $cfg['backup']['frequency'],
+                $cfg['backup']['time'],
+                $cfg['backup']['day_of_week'],
+                $cfg['backup']['day_of_month'],
+            );
 
         return [
             'auto_prune' => $cfg['auto_prune'],
@@ -296,17 +330,42 @@ class BackupScheduleService
         $tz = (string) config('app.timezone', 'Asia/Jakarta');
         $pruneSuffix = $cfg['auto_prune'] ? ' --prune' : '';
 
-        $backupCron = $this->buildCronExpression(
-            $cfg['backup']['frequency'],
-            $cfg['backup']['time'],
-            $cfg['backup']['day_of_week'],
-            $cfg['backup']['day_of_month'],
-        );
-        $schedule->command("app:backup --type=full{$pruneSuffix}")
-            ->cron($backupCron)
-            ->timezone($tz)
-            ->withoutOverlapping()
-            ->description('Cadangan otomatis terjadwal (Basis Data + Sampul Buku)');
+        if ($cfg['backup']['strategy'] === 'full_plus_diff' && $cfg['backup']['frequency'] === 'daily') {
+            $fullCron = $this->buildCronExpression(
+                'weekly',
+                $cfg['backup']['time'],
+                $cfg['backup']['day_of_week'],
+                $cfg['backup']['day_of_month'],
+            );
+            $diffCron = $this->buildDifferentialCronExpression(
+                $cfg['backup']['time'],
+                $cfg['backup']['day_of_week'],
+            );
+
+            $schedule->command("app:backup --type=full{$pruneSuffix}")
+                ->cron($fullCron)
+                ->timezone($tz)
+                ->withoutOverlapping()
+                ->description('Cadangan penuh mingguan otomatis (Basis Data + Seluruh Sampul Buku)');
+
+            $schedule->command("app:backup --type=diff{$pruneSuffix}")
+                ->cron($diffCron)
+                ->timezone($tz)
+                ->withoutOverlapping()
+                ->description('Cadangan differential harian otomatis (Basis Data + Delta Sampul Buku)');
+        } else {
+            $backupCron = $this->buildCronExpression(
+                $cfg['backup']['frequency'],
+                $cfg['backup']['time'],
+                $cfg['backup']['day_of_week'],
+                $cfg['backup']['day_of_month'],
+            );
+            $schedule->command("app:backup --type=full{$pruneSuffix}")
+                ->cron($backupCron)
+                ->timezone($tz)
+                ->withoutOverlapping()
+                ->description('Cadangan otomatis terjadwal (Basis Data + Sampul Buku)');
+        }
 
         $verifyCron = $this->buildCronExpression('daily', $cfg['verify']['time']);
         $schedule->command('app:backup-verify')
@@ -320,7 +379,7 @@ class BackupScheduleService
      * @param  array<string, mixed>  $input
      * @return array{
      *     auto_prune: bool,
-     *     backup: array{enabled: bool, frequency: string, time: string, day_of_week: int, day_of_month: int},
+     *     backup: array{enabled: bool, strategy: string, frequency: string, time: string, day_of_week: int, day_of_month: int},
      *     verify: array{enabled: bool, time: string},
      *     updated_at: string|null,
      *     updated_by: string|null
@@ -340,10 +399,16 @@ class BackupScheduleService
             $backupFreq = 'daily';
         }
 
+        $strategy = (string) ($backupIn['strategy'] ?? config('library.backup.schedule.backup.strategy', 'full_plus_diff'));
+        if (! in_array($strategy, self::BACKUP_STRATEGIES, true)) {
+            $strategy = 'full_plus_diff';
+        }
+
         return [
             'auto_prune' => (bool) ($input['auto_prune'] ?? true),
             'backup' => [
                 'enabled' => true,
+                'strategy' => $strategy,
                 'frequency' => $backupFreq,
                 'time' => $this->normalizeTime((string) ($backupIn['time'] ?? '02:00'), '02:00'),
                 'day_of_week' => max(0, min(6, (int) ($backupIn['day_of_week'] ?? 0))),
@@ -368,13 +433,13 @@ class BackupScheduleService
     /**
      * @param  array<string, mixed>  $payload
      */
-    private function signPayload(array $payload): string
+    private function signPayload(array $payload, ?string $secret = null): string
     {
         $sorted = $this->sortRecursive($payload);
         $canonical = (string) json_encode($sorted, JSON_UNESCAPED_SLASHES);
-        $secret = (string) config('app.key', 'ruang-temu-buku-schedule-key');
+        $key = $secret ?? app(BackupService::class)->signingKey();
 
-        return hash_hmac('sha256', $canonical, $secret);
+        return hash_hmac('sha256', $canonical, $key);
     }
 
     /**

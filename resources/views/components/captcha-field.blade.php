@@ -47,7 +47,6 @@
                autocorrect="off"
                spellcheck="false"
                maxlength="10"
-               placeholder="Masukkan karakter (peka huruf besar/kecil)"
                class="mt-2 block w-full rounded-xl border bg-slate-50/50 px-3.5 py-2.5 font-mono text-sm tracking-widest shadow-sm {{ $errors->has('captcha') ? 'border-rose-500' : 'border-slate-300' }}">
 
         <p class="mt-1 text-[11px] text-slate-500">Peka huruf besar/kecil. Perhatikan tinggi huruf terhadap garis dasar.</p>

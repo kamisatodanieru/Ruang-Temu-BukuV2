@@ -7,6 +7,7 @@ use App\Enums\LoanStatus;
 use App\Enums\RoleName;
 use App\Enums\UserStatus;
 use Database\Factories\UserFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -50,12 +51,19 @@ class User extends Authenticatable
         return [
             'password' => 'hashed',
             'status' => UserStatus::class,
+            'last_login_at' => 'datetime',
+            'last_reviewed_at' => 'datetime',
         ];
     }
 
     public function role(): BelongsTo
     {
         return $this->belongsTo(Role::class);
+    }
+
+    public function lastReviewer(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'last_reviewed_by');
     }
 
     public function activityLogs(): HasMany
@@ -148,5 +156,48 @@ class User extends Authenticatable
     public function isAnggota(): bool
     {
         return $this->hasRole(RoleName::Anggota);
+    }
+
+    /**
+     * Saring akun aktif yang tergolong dormant (tidak pernah login melebihi ambang hari).
+     *
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    public function scopeDormant(Builder $query, ?int $days = null): Builder
+    {
+        $thresholdDays = max(1, $days ?? (int) config('library.dormant_days', 90));
+        $cutoff = now()->subDays($thresholdDays);
+
+        return $query->where('status', UserStatus::Active->value)
+            ->where(function (Builder $subQuery) use ($cutoff): void {
+                $subQuery->where('last_login_at', '<=', $cutoff)
+                    ->orWhere(function (Builder $neverLoggedInQuery) use ($cutoff): void {
+                        $neverLoggedInQuery->whereNull('last_login_at')
+                            ->where('created_at', '<=', $cutoff);
+                    });
+            });
+    }
+
+    public function isDormant(?int $days = null): bool
+    {
+        if (! $this->isActive()) {
+            return false;
+        }
+
+        $thresholdDays = max(1, $days ?? (int) config('library.dormant_days', 90));
+        $cutoff = now()->subDays($thresholdDays);
+        $reference = $this->last_login_at ?? $this->created_at;
+
+        return $reference !== null && $reference->lessThanOrEqualTo($cutoff);
+    }
+
+    public function reviewDecisionLabel(): ?string
+    {
+        return match ($this->last_review_decision) {
+            'retained' => 'Dipertahankan',
+            'deactivated' => 'Dinonaktifkan',
+            default => null,
+        };
     }
 }

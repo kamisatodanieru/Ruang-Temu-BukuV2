@@ -1,5 +1,23 @@
 <x-app-layout title="Catatan Aktivitas" header="Catatan Aktivitas">
     <div class="space-y-5">
+        @isset($retentionPolicy)
+            <div class="rtb-card rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+                <div class="flex flex-wrap items-center gap-3">
+                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Append-Only
+                    </span>
+                    <span>Retensi Hot: <strong class="text-slate-900">{{ $retentionPolicy['hot_retention_days'] }} hari</strong></span>
+                    <span>Arsip Cold Terenkripsi: <strong class="text-slate-900">{{ $retentionPolicy['cold_retention_days'] }} hari</strong> ({{ $retentionPolicy['archives_count'] }} paket arsip)</span>
+                </div>
+                <div>
+                    SIEM / Log Terpisah:
+                    <strong class="{{ $retentionPolicy['siem_enabled'] ? 'text-emerald-700' : 'text-slate-700' }}">
+                        {{ $retentionPolicy['siem_enabled'] ? 'Aktif (JSON)' : 'Nonaktif' }}
+                    </strong>
+                </div>
+            </div>
+        @endisset
+
         <!-- Pencarian & Saring -->
         <div class="rtb-card rounded-2xl p-5">
             <form method="GET" action="{{ route('admin.audit-logs.index') }}" class="grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -60,7 +78,7 @@
                                     @endif
                                 </td>
                                 <td class="px-5 py-3.5 whitespace-nowrap">
-                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-mono font-medium {{ $log->isLoginFailed() ? 'bg-rose-100 text-rose-800 border border-rose-200' : 'bg-slate-100 text-slate-800' }}">
+                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-mono font-medium {{ $log->isSecurityAlert() ? 'bg-rose-100 text-rose-800 border border-rose-200' : 'bg-slate-100 text-slate-800' }}">
                                         {{ $log->action }}
                                     </span>
                                 </td>

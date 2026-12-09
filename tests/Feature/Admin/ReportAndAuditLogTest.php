@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\ActivityLogger;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class ReportAndAuditLogTest extends TestCase
@@ -161,5 +162,82 @@ class ReportAndAuditLogTest extends TestCase
 
         $this->actingAs($petugas)->get(route('admin.audit-logs.index'))->assertForbidden();
         $this->actingAs($anggota)->get(route('admin.audit-logs.index'))->assertForbidden();
+    }
+
+    public function test_unauthorized_role_and_policy_access_are_recorded_in_audit_logs_and_forwarded_to_siem(): void
+    {
+        config([
+            'library.audit.siem_enabled' => true,
+            'library.audit.siem_channel' => 'audit_siem',
+        ]);
+
+        $petugas = User::factory()->petugas()->create();
+        $anggota = User::factory()->anggota()->create();
+
+        // Akses lintas role (RoleMiddleware -> 403) wajib tercatat
+        $this->actingAs($petugas)->get(route('admin.audit-logs.index'))->assertForbidden();
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => $petugas->id,
+            'action' => ActivityLog::ACTION_ACCESS_DENIED,
+        ]);
+
+        // Akses lintas kepemilikan (LoanPolicy -> AuthorizationException -> 403) wajib tercatat
+        $otherMember = User::factory()->anggota()->create();
+        $otherLoan = Loan::factory()->create(['member_id' => $otherMember->id]);
+        $this->actingAs($anggota)->get(route('member.loans.show', $otherLoan))->assertForbidden();
+
+        $this->assertSame(
+            2,
+            ActivityLog::query()->where('action', ActivityLog::ACTION_ACCESS_DENIED)->count()
+        );
+
+        // Pastikan file SIEM JSON tertulis untuk hari ini
+        $siemFile = storage_path('logs/audit-siem-'.now()->format('Y-m-d').'.log');
+        $this->assertFileExists($siemFile);
+        $siemContent = (string) file_get_contents($siemFile);
+        $this->assertStringContainsString(ActivityLog::ACTION_ACCESS_DENIED, $siemContent);
+    }
+
+    public function test_audit_archive_command_archives_logs_older_than_hot_retention_and_purges_safely(): void
+    {
+        Storage::fake('audit_archive');
+        config([
+            'library.backup.archive_password' => 'AuditColdKey123!',
+            'library.audit.archive_disk' => 'audit_archive',
+            'library.audit.archive_directory' => 'audit-logs',
+            'library.audit.hot_retention_days' => 90,
+        ]);
+
+        $admin = User::factory()->admin()->create();
+
+        $oldLog = ActivityLogger::record(
+            action: 'book.created',
+            description: 'Log lama 120 hari lalu',
+            actor: $admin,
+        );
+        $oldLog->forceFill(['created_at' => now()->subDays(120)])->save();
+
+        $recentLog = ActivityLogger::record(
+            action: 'book.updated',
+            description: 'Log baru 10 hari lalu',
+            actor: $admin,
+        );
+        $recentLog->forceFill(['created_at' => now()->subDays(10)])->save();
+
+        // Uji mode --no-purge dulu
+        $this->artisan('app:audit-archive', ['--no-purge' => true])->assertExitCode(0);
+        $this->assertDatabaseHas('activity_logs', ['id' => $oldLog->id]);
+
+        // Jalankan dengan purge normal -> hanya log > 90 hari yang dipindahkan ke Cold dan dihapus dari Hot
+        $this->artisan('app:audit-archive')->assertExitCode(0);
+
+        $this->assertDatabaseMissing('activity_logs', ['id' => $oldLog->id]);
+        $this->assertDatabaseHas('activity_logs', ['id' => $recentLog->id]);
+        $this->assertDatabaseHas('activity_logs', ['action' => 'audit.archived']);
+
+        $archiveFiles = Storage::disk('audit_archive')->files('audit-logs');
+        $zipFiles = array_values(array_filter($archiveFiles, static fn (string $f): bool => str_ends_with($f, '.zip')));
+        $this->assertCount(2, $zipFiles);
+        Storage::disk('audit_archive')->assertExists($zipFiles[0].'.sha256');
     }
 }

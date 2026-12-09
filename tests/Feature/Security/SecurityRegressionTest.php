@@ -9,8 +9,12 @@ use App\Models\Book;
 use App\Models\Category;
 use App\Models\Loan;
 use App\Models\User;
+use App\Services\ActivityLogger;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 class SecurityRegressionTest extends TestCase
@@ -244,5 +248,169 @@ class SecurityRegressionTest extends TestCase
                 "Cookie [{$cookie->getName()}] harus memiliki flag Secure."
             );
         }
+    }
+
+    public function test_activity_logger_strips_control_characters_and_crlf_from_description_and_user_agent(): void
+    {
+        $user = User::factory()->anggota()->create();
+        $request = Request::create('/login', 'POST', [], [], [], [
+            'HTTP_USER_AGENT' => "Mozilla/5.0\r\nX-Injected-Header: evil\x00Browser",
+            'REMOTE_ADDR' => '127.0.0.1',
+        ]);
+
+        $log = ActivityLogger::record(
+            action: "auth.login\r\n",
+            description: "Baris 1\r\nFAKE LOG\x00Selesai",
+            subject: $user,
+            actor: $user,
+            request: $request,
+        );
+
+        $this->assertSame('auth.login', $log->action);
+        $this->assertSame('Baris 1 FAKE LOG Selesai', $log->description);
+        $this->assertSame('Mozilla/5.0 X-Injected-Header: evil Browser', $log->user_agent);
+        $this->assertDoesNotMatchRegularExpression('/[\x00-\x1F\x7F]/', (string) $log->description);
+        $this->assertDoesNotMatchRegularExpression('/[\x00-\x1F\x7F]/', (string) $log->user_agent);
+    }
+
+    public function test_session_hijack_via_user_agent_change_terminates_session_and_logs_audit(): void
+    {
+        $member = User::factory()->anggota()->create([
+            'password' => 'MemberPass12345!',
+        ]);
+
+        // Login dari peramban A
+        $this->withHeaders(['User-Agent' => 'BrowserA/1.0'])
+            ->post(route('login'), [
+                'email' => $member->email,
+                'password' => 'MemberPass12345!',
+            ])
+            ->assertRedirect(route('dashboard'));
+
+        $this->withHeaders(['User-Agent' => 'BrowserA/1.0'])
+            ->get(route('dashboard'))
+            ->assertOk();
+
+        // Request berikutnya menggunakan sesi yang sama tetapi dari peramban B -> wajib diputus
+        $hijackRes = $this->withHeaders(['User-Agent' => 'AttackerCurl/9.9'])
+            ->get(route('dashboard'));
+
+        $hijackRes->assertRedirect(route('login'));
+        $hijackRes->assertSessionHasErrors('email');
+        $this->assertGuest();
+
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => $member->id,
+            'action' => 'auth.session_hijack_suspected',
+        ]);
+    }
+
+    public function test_absolute_session_timeout_terminates_session_even_when_active(): void
+    {
+        config(['session.absolute_lifetime' => 60]);
+
+        $member = User::factory()->anggota()->create([
+            'password' => 'MemberPass12345!',
+        ]);
+
+        $this->withHeaders(['User-Agent' => 'BrowserA/1.0'])
+            ->post(route('login'), [
+                'email' => $member->email,
+                'password' => 'MemberPass12345!',
+            ])
+            ->assertRedirect(route('dashboard'));
+
+        // Masih di bawah 60 menit -> tetap valid
+        $this->travel(30)->minutes();
+        $this->withHeaders(['User-Agent' => 'BrowserA/1.0'])
+            ->get(route('dashboard'))
+            ->assertOk();
+
+        // Melewati 60 menit sejak login awal -> wajib diputus meskipun baru saja aktif
+        $this->travel(31)->minutes();
+        $expiredRes = $this->withHeaders(['User-Agent' => 'BrowserA/1.0'])
+            ->get(route('dashboard'));
+
+        $expiredRes->assertRedirect(route('login'));
+        $expiredRes->assertSessionHasErrors('email');
+        $this->assertGuest();
+
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => $member->id,
+            'action' => 'auth.session_expired',
+        ]);
+    }
+
+    public function test_authenticated_pages_return_no_store_cache_headers_and_authenticate_session_rejects_stale_password_hash(): void
+    {
+        $member = User::factory()->anggota()->create([
+            'password' => 'InitialPass12345!',
+        ]);
+
+        $this->withHeaders(['User-Agent' => 'BrowserA/1.0'])
+            ->post(route('login'), [
+                'email' => $member->email,
+                'password' => 'InitialPass12345!',
+            ])
+            ->assertRedirect(route('dashboard'));
+
+        $dashboardRes = $this->withHeaders(['User-Agent' => 'BrowserA/1.0'])
+            ->get(route('dashboard'));
+        $dashboardRes->assertOk();
+
+        $cacheControl = (string) $dashboardRes->headers->get('Cache-Control');
+        $this->assertStringContainsString('no-store', $cacheControl);
+        $this->assertStringContainsString('no-cache', $cacheControl);
+        $this->assertStringContainsString('private', $cacheControl);
+        $dashboardRes->assertHeader('Pragma', 'no-cache');
+
+        // Jika password diubah dari luar sesi (DB hash berubah), AuthenticateSession wajib memutus sesi
+        $member->forceFill([
+            'password' => Hash::make('ChangedFromAnotherDevice123!'),
+        ])->save();
+
+        Auth::forgetGuards();
+
+        $staleRes = $this->withHeaders(['User-Agent' => 'BrowserA/1.0'])
+            ->get(route('dashboard'));
+        $staleRes->assertRedirect(route('login'));
+        $this->assertGuest();
+    }
+
+    public function test_remember_me_is_blocked_for_admin_and_petugas_but_allowed_for_anggota(): void
+    {
+        $admin = User::factory()->admin()->create(['password' => 'AdminPass12345!']);
+        $petugas = User::factory()->petugas()->create(['password' => 'PetugasPass12345!']);
+        $anggota = User::factory()->anggota()->create(['password' => 'AnggotaPass12345!']);
+
+        $recallerName = Auth::guard('web')->getRecallerName();
+
+        // Admin & Petugas mencentang remember -> cookie recaller tidak boleh diterbitkan
+        $adminLogin = $this->post(route('login'), [
+            'email' => $admin->email,
+            'password' => 'AdminPass12345!',
+            'remember' => 'on',
+        ]);
+        $adminLogin->assertRedirect(route('dashboard'));
+        $adminLogin->assertCookieMissing($recallerName);
+        $this->post(route('logout'));
+
+        $petugasLogin = $this->post(route('login'), [
+            'email' => $petugas->email,
+            'password' => 'PetugasPass12345!',
+            'remember' => 'on',
+        ]);
+        $petugasLogin->assertRedirect(route('dashboard'));
+        $petugasLogin->assertCookieMissing($recallerName);
+        $this->post(route('logout'));
+
+        // Anggota mencentang remember -> cookie recaller diizinkan
+        $anggotaLogin = $this->post(route('login'), [
+            'email' => $anggota->email,
+            'password' => 'AnggotaPass12345!',
+            'remember' => 'on',
+        ]);
+        $anggotaLogin->assertRedirect(route('dashboard'));
+        $anggotaLogin->assertCookie($recallerName);
     }
 }
