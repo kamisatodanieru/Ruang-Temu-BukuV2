@@ -8,6 +8,7 @@ use App\Models\Book;
 use App\Models\Category;
 use App\Models\Tag;
 use App\Services\ActivityLogger;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -130,6 +131,14 @@ class BookController extends Controller
                     request: $request,
                 );
             });
+        } catch (UniqueConstraintViolationException) {
+            if ($coverPath !== null) {
+                Storage::disk('public')->delete($coverPath);
+            }
+
+            throw ValidationException::withMessages([
+                'isbn' => 'Nomor ISBN sudah digunakan oleh buku lain.',
+            ]);
         } catch (Throwable $e) {
             if ($coverPath !== null) {
                 Storage::disk('public')->delete($coverPath);
@@ -218,6 +227,14 @@ class BookController extends Controller
                     request: $request,
                 );
             });
+        } catch (UniqueConstraintViolationException) {
+            if ($newCoverPath !== null) {
+                Storage::disk('public')->delete($newCoverPath);
+            }
+
+            throw ValidationException::withMessages([
+                'isbn' => 'Nomor ISBN sudah digunakan oleh buku lain.',
+            ]);
         } catch (Throwable $e) {
             if ($newCoverPath !== null) {
                 Storage::disk('public')->delete($newCoverPath);

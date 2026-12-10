@@ -6,10 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\CategoryRequest;
 use App\Models\Category;
 use App\Services\ActivityLogger;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class CategoryController extends Controller
@@ -35,19 +37,25 @@ class CategoryController extends Controller
 
         $validated = $request->safe()->only(['name']);
 
-        DB::transaction(function () use ($validated, $request): void {
-            $category = Category::query()->create([
-                'name' => $validated['name'],
-            ]);
+        try {
+            DB::transaction(function () use ($validated, $request): void {
+                $category = Category::query()->create([
+                    'name' => $validated['name'],
+                ]);
 
-            ActivityLogger::record(
-                action: 'category.created',
-                description: "Menambahkan kategori buku: {$category->name}",
-                subject: $category,
-                actor: $request->user(),
-                request: $request,
-            );
-        });
+                ActivityLogger::record(
+                    action: 'category.created',
+                    description: "Menambahkan kategori buku: {$category->name}",
+                    subject: $category,
+                    actor: $request->user(),
+                    request: $request,
+                );
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages([
+                'name' => 'Nama kategori sudah terdaftar.',
+            ]);
+        }
 
         return redirect()->route('admin.categories.index')->with('success', 'Kategori baru berhasil ditambahkan.');
     }
@@ -58,20 +66,26 @@ class CategoryController extends Controller
 
         $validated = $request->safe()->only(['name']);
 
-        DB::transaction(function () use ($category, $validated, $request): void {
-            $oldName = $category->name;
-            $category->update([
-                'name' => $validated['name'],
-            ]);
+        try {
+            DB::transaction(function () use ($category, $validated, $request): void {
+                $oldName = $category->name;
+                $category->update([
+                    'name' => $validated['name'],
+                ]);
 
-            ActivityLogger::record(
-                action: 'category.updated',
-                description: "Mengubah nama kategori dari '{$oldName}' menjadi '{$category->name}'",
-                subject: $category,
-                actor: $request->user(),
-                request: $request,
-            );
-        });
+                ActivityLogger::record(
+                    action: 'category.updated',
+                    description: "Mengubah nama kategori dari '{$oldName}' menjadi '{$category->name}'",
+                    subject: $category,
+                    actor: $request->user(),
+                    request: $request,
+                );
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages([
+                'name' => 'Nama kategori sudah terdaftar.',
+            ]);
+        }
 
         return redirect()->route('admin.categories.index')->with('success', 'Kategori berhasil diperbarui.');
     }

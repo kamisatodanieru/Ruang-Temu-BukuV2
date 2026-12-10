@@ -9,6 +9,7 @@ use App\Http\Requests\Admin\StoreUserRequest;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\ActivityLogger;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -101,28 +102,34 @@ class UserController extends Controller
 
         $validated = $request->safe()->only(['name', 'email', 'role', 'password']);
 
-        DB::transaction(function () use ($validated, $request): void {
-            $role = Role::query()->firstOrCreate([
-                'name' => $validated['role'],
-            ]);
+        try {
+            DB::transaction(function () use ($validated, $request): void {
+                $role = Role::query()->firstOrCreate([
+                    'name' => $validated['role'],
+                ]);
 
-            $newUser = new User([
-                'name' => $validated['name'],
-                'email' => $validated['email'],
-                'password' => Hash::make($validated['password']),
-            ]);
-            $newUser->role_id = $role->id;
-            $newUser->status = UserStatus::Active;
-            $newUser->save();
+                $newUser = new User([
+                    'name' => $validated['name'],
+                    'email' => $validated['email'],
+                    'password' => Hash::make($validated['password']),
+                ]);
+                $newUser->role_id = $role->id;
+                $newUser->status = UserStatus::Active;
+                $newUser->save();
 
-            ActivityLogger::record(
-                action: 'user.created_by_admin',
-                description: "Admin membuat akun {$role->name}: {$newUser->email}",
-                subject: $newUser,
-                actor: $request->user(),
-                request: $request,
-            );
-        });
+                ActivityLogger::record(
+                    action: 'user.created_by_admin',
+                    description: "Admin membuat akun {$role->name}: {$newUser->email}",
+                    subject: $newUser,
+                    actor: $request->user(),
+                    request: $request,
+                );
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages([
+                'email' => 'Alamat email sudah terdaftar.',
+            ]);
+        }
 
         return redirect()->route('admin.users.index')->with('success', 'Akun pengguna baru berhasil dibuat.');
     }

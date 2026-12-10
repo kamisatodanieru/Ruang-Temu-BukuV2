@@ -24,6 +24,9 @@ class SecurityHeadersMiddleware
         $response->headers->remove('X-Powered-By');
         $response->headers->remove('X-RateLimit-Limit');
         $response->headers->remove('X-RateLimit-Remaining');
+        if ($response->getStatusCode() === 405) {
+            $response->headers->remove('Allow');
+        }
 
         // Hanya sertakan origin Midtrans di CSP pada halaman pembayaran denda agar tidak membocorkan vendor/mode di halaman publik
         $allowMidtrans = $request->routeIs('member.loans.show');
@@ -64,7 +67,7 @@ class SecurityHeadersMiddleware
         $response->headers->set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
         $response->headers->set('X-Permitted-Cross-Domain-Policies', 'none');
 
-        // Pastikan seluruh cookie (termasuk XSRF-TOKEN) memiliki flag HttpOnly dan Secure pada koneksi HTTPS
+        // Pastikan seluruh cookie respons memiliki flag HttpOnly dan Secure pada koneksi HTTPS
         foreach ($response->headers->getCookies() as $cookie) {
             $updatedCookie = $cookie;
             if (! $updatedCookie->isHttpOnly()) {

@@ -220,7 +220,8 @@ class AuthenticationTest extends TestCase
     {
         $user = User::factory()->anggota()->create();
 
-        $this->actingAs($user)->get('/logout')->assertMethodNotAllowed();
+        $this->actingAs($user)->get('/logout')->assertNotFound();
+        $this->assertAuthenticatedAs($user);
 
         $response = $this->actingAs($user)->post(route('logout'));
 

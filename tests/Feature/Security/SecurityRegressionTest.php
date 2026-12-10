@@ -2,18 +2,23 @@
 
 namespace Tests\Feature\Security;
 
+use App\Enums\FineStatus;
 use App\Enums\LoanStatus;
 use App\Enums\UserStatus;
+use App\Http\Middleware\ValidateCsrfToken as AppValidateCsrfToken;
 use App\Models\ActivityLog;
 use App\Models\Book;
 use App\Models\Category;
+use App\Models\Fine;
 use App\Models\Loan;
+use App\Models\Role;
 use App\Models\User;
 use App\Services\ActivityLogger;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
@@ -526,5 +531,215 @@ class SecurityRegressionTest extends TestCase
 
         $res->assertRedirect(route('login'));
         $res->assertSessionHasErrors('password');
+    }
+
+    public function test_method_not_allowed_routes_return_custom_404_without_allow_header(): void
+    {
+        $postOnlyPaths = [
+            '/admin/backups/prune',
+            '/loans/1/approve',
+            '/midtrans/notification',
+        ];
+
+        foreach ($postOnlyPaths as $path) {
+            $guestRes = $this->get($path);
+            $guestRes->assertNotFound();
+            $guestRes->assertHeaderMissing('Allow');
+            $guestRes->assertSee('Halaman Tidak Ditemukan');
+            $guestRes->assertSee('Ruang Temu Buku');
+            $guestRes->assertDontSee('<!--', false);
+        }
+
+        // Anggota login pun tidak boleh menerima 405 + Allow pada endpoint admin
+        $member = User::factory()->anggota()->create();
+        $memberRes = $this->actingAs($member)->get('/admin/backups/prune');
+        $memberRes->assertNotFound();
+        $memberRes->assertHeaderMissing('Allow');
+
+        // Permintaan JSON juga mengembalikan 404 bersih tanpa Allow
+        $jsonRes = $this->getJson('/midtrans/notification');
+        $jsonRes->assertNotFound();
+        $jsonRes->assertHeaderMissing('Allow');
+    }
+
+    public function test_xsrf_token_cookie_is_disabled_and_custom_error_pages_render_without_laravel_fingerprint(): void
+    {
+        $csrfMiddleware = app(AppValidateCsrfToken::class);
+        $this->assertFalse($csrfMiddleware->shouldAddXsrfTokenCookie());
+
+        foreach ([route('catalog.index'), route('login')] as $url) {
+            $res = $this->get($url);
+            $res->assertOk();
+            $res->assertCookieMissing('XSRF-TOKEN');
+        }
+
+        // 404 kustom
+        $notFoundRes = $this->get('/rute-tidak-tersedia-sama-sekali');
+        $notFoundRes->assertNotFound();
+        $notFoundRes->assertSee('Halaman Tidak Ditemukan');
+        $notFoundRes->assertDontSee('Laravel');
+
+        // 403 kustom (tanpa pesan teknis default)
+        $member = User::factory()->anggota()->create();
+        $forbiddenRes = $this->actingAs($member)->get(route('admin.users.index'));
+        $forbiddenRes->assertForbidden();
+        $forbiddenRes->assertSee('Akses Ditolak');
+        $forbiddenRes->assertDontSee('This action is unauthorized');
+
+        // 419 kustom (tanpa teks khas "Page Expired")
+        $html419 = view('errors.419')->render();
+        $this->assertStringContainsString('Sesi Formulir Berakhir', $html419);
+        $this->assertStringNotContainsString('Page Expired', $html419);
+        $this->assertStringNotContainsString('Laravel', $html419);
+    }
+
+    public function test_js_bundles_are_isolated_between_public_admin_and_payment_pages(): void
+    {
+        $manifestPath = public_path('build/manifest.json');
+        $this->assertFileExists($manifestPath);
+
+        /** @var array<string, array{file?: string}> $manifest */
+        $manifest = json_decode((string) file_get_contents($manifestPath), true, 512, JSON_THROW_ON_ERROR);
+        $appFile = (string) ($manifest['resources/js/app.js']['file'] ?? '');
+        $adminFile = (string) ($manifest['resources/js/admin.js']['file'] ?? '');
+        $paymentFile = (string) ($manifest['resources/js/payment.js']['file'] ?? '');
+
+        $this->assertNotSame('', $appFile);
+        $this->assertNotSame('', $adminFile);
+        $this->assertNotSame('', $paymentFile);
+
+        // Isi bundle publik app.js tidak boleh membawa kode admin, Midtrans, atau Axios
+        $publicBundleContent = (string) file_get_contents(public_path('build/'.$appFile));
+        $this->assertStringNotContainsString('rtb-access-review-modal', $publicBundleContent);
+        $this->assertStringNotContainsString('backup-weekly', $publicBundleContent);
+        $this->assertStringNotContainsString('window.snap', $publicBundleContent);
+        $this->assertStringNotContainsString('XMLHttpRequest', $publicBundleContent);
+
+        // Guest hanya menerima app.js
+        $catalogRes = $this->get(route('catalog.index'));
+        $catalogRes->assertOk();
+        $catalogRes->assertSee($appFile, false);
+        $catalogRes->assertDontSee($adminFile, false);
+        $catalogRes->assertDontSee($paymentFile, false);
+
+        // Member tanpa denda tidak menerima admin.js maupun payment.js
+        $member = User::factory()->anggota()->create();
+        $loanNoFine = Loan::factory()->borrowed()->create(['member_id' => $member->id]);
+        $loanNoFineRes = $this->actingAs($member)->get(route('member.loans.show', $loanNoFine));
+        $loanNoFineRes->assertOk();
+        $loanNoFineRes->assertSee($appFile, false);
+        $loanNoFineRes->assertDontSee($adminFile, false);
+        $loanNoFineRes->assertDontSee($paymentFile, false);
+
+        // Member dengan denda aktif menerima app.js + payment.js (tetap tanpa admin.js)
+        $loanWithFine = Loan::factory()->returned()->create(['member_id' => $member->id]);
+        Fine::query()->create([
+            'loan_id' => $loanWithFine->id,
+            'member_id' => $member->id,
+            'overdue_days' => 3,
+            'fine_per_day' => 1000,
+            'total_amount' => 3000,
+            'status' => FineStatus::Unpaid,
+        ]);
+        $loanFineRes = $this->actingAs($member)->get(route('member.loans.show', $loanWithFine));
+        $loanFineRes->assertOk();
+        $loanFineRes->assertSee($appFile, false);
+        $loanFineRes->assertSee($paymentFile, false);
+        $loanFineRes->assertDontSee($adminFile, false);
+
+        // Admin menerima app.js + admin.js (tanpa payment.js)
+        $admin = User::factory()->admin()->create();
+        $adminRes = $this->actingAs($admin)->get(route('admin.users.index'));
+        $adminRes->assertOk();
+        $adminRes->assertSee($appFile, false);
+        $adminRes->assertSee($adminFile, false);
+        $adminRes->assertDontSee($paymentFile, false);
+    }
+
+    public function test_admin_controllers_convert_unique_constraint_race_into_validation_error(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $memberRoleId = Role::query()->where('name', 'anggota')->value('id');
+        $category = Category::factory()->create();
+
+        // 1. Race condition duplikasi email pada Admin\UserController::store()
+        $userRaceInjected = false;
+        User::creating(function (User $model) use (&$userRaceInjected, $memberRoleId): void {
+            if (! $userRaceInjected && $model->email === 'race.user@example.com') {
+                $userRaceInjected = true;
+                DB::table('users')->insert([
+                    'role_id' => $memberRoleId,
+                    'name' => 'Concurrent User',
+                    'email' => 'race.user@example.com',
+                    'password' => Hash::make('ConcurrentPass123!'),
+                    'status' => UserStatus::Active->value,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        });
+
+        $userRes = $this->actingAs($admin)
+            ->from(route('admin.users.index'))
+            ->post(route('admin.users.store'), [
+                'name' => 'Race Test User',
+                'email' => 'race.user@example.com',
+                'role' => 'anggota',
+                'password' => 'ValidLongPassword123!',
+                'password_confirmation' => 'ValidLongPassword123!',
+            ]);
+        $userRes->assertRedirect(route('admin.users.index'));
+        $userRes->assertSessionHasErrors('email');
+
+        // 2. Race condition duplikasi nama kategori pada Admin\CategoryController::store()
+        $categoryRaceInjected = false;
+        Category::creating(function (Category $model) use (&$categoryRaceInjected): void {
+            if (! $categoryRaceInjected && $model->name === 'Kategori Race Unik') {
+                $categoryRaceInjected = true;
+                DB::table('categories')->insert([
+                    'name' => 'Kategori Race Unik',
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        });
+
+        $categoryRes = $this->actingAs($admin)
+            ->from(route('admin.categories.index'))
+            ->post(route('admin.categories.store'), [
+                'name' => 'Kategori Race Unik',
+            ]);
+        $categoryRes->assertRedirect(route('admin.categories.index'));
+        $categoryRes->assertSessionHasErrors('name');
+
+        // 3. Race condition duplikasi ISBN pada Admin\BookController::store()
+        $bookRaceInjected = false;
+        Book::creating(function (Book $model) use (&$bookRaceInjected, $category): void {
+            if (! $bookRaceInjected && $model->isbn === '978-602-0000-999') {
+                $bookRaceInjected = true;
+                DB::table('books')->insert([
+                    'category_id' => $category->id,
+                    'title' => 'Buku Konkuren',
+                    'author' => 'Penulis Konkuren',
+                    'isbn' => '978-602-0000-999',
+                    'total_stock' => 2,
+                    'available_stock' => 2,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        });
+
+        $bookRes = $this->actingAs($admin)
+            ->from(route('admin.books.create'))
+            ->post(route('admin.books.store'), [
+                'category_id' => $category->id,
+                'title' => 'Buku Race ISBN',
+                'author' => 'Penulis Uji',
+                'isbn' => '978-602-0000-999',
+                'total_stock' => 3,
+            ]);
+        $bookRes->assertRedirect(route('admin.books.create'));
+        $bookRes->assertSessionHasErrors('isbn');
     }
 }

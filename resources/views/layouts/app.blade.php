@@ -1,3 +1,6 @@
+@php
+    $authUser = auth()->user()?->loadMissing('role');
+@endphp
 <!DOCTYPE html>
 <html lang="id" class="min-h-full">
 <head>
@@ -27,6 +30,9 @@
         })();
     </script>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
+    @if ($authUser?->isAdmin())
+        @vite(['resources/js/admin.js'])
+    @endif
     <style nonce="{{ \Illuminate\Support\Facades\Vite::cspNonce() }}">
         :root {
             --bg-canvas: #FAF7F2;
@@ -317,10 +323,6 @@
     </style>
 </head>
 <body class="min-h-screen font-sans antialiased selection:bg-indigo-600/15 selection:text-indigo-700 dark:selection:bg-indigo-400/20 dark:selection:text-indigo-200">
-    @php
-        $authUser = auth()->user()?->loadMissing('role');
-    @endphp
-
     <div class="relative z-10 min-h-screen flex flex-col lg:flex-row">
         {{-- Mobile Sidebar Backdrop (Smooth Opacity + Blur Transition) --}}
         <div id="sidebar-backdrop"

@@ -12,6 +12,9 @@ Options -Indexes
 
     RewriteEngine On
 
+    # Sembunyikan Vite manifest agar nama bundle internal (admin/payment) tidak dapat dienumerasi
+    RewriteRule ^(build/manifest\.json|hot)$ - [R=404,L,NC]
+
     # Force HTTP to HTTPS:
     # - Hanya percaya X-Forwarded-Proto dari proxy loopback lokal (127.0.0.1 / ::1)
     # - Tolak Host Header tak dikenal pada koneksi HTTP polos (anti Host Header Open Redirect)
@@ -30,10 +33,6 @@ Options -Indexes
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
-
-    # Handle X-XSRF-Token Header
-    RewriteCond %{HTTP:x-xsrf-token} .
-    RewriteRule .* - [E=HTTP_X_XSRF_TOKEN:%{HTTP:X-XSRF-Token}]
 
     # Redirect Trailing Slashes If Not A Folder...
     RewriteCond %{REQUEST_FILENAME} !-d

@@ -199,5 +199,6 @@
 
     @if ($loan->fine && $loan->fine->isPayable())
         <script nonce="{{ \Illuminate\Support\Facades\Vite::cspNonce() }}" src="{{ $midtransSnapJsUrl }}" data-client-key="{{ $midtransClientKey }}"></script>
+        @vite(['resources/js/payment.js'])
     @endif
 </x-app-layout>
