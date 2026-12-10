@@ -315,7 +315,9 @@ class BookController extends Controller
             return $storagePath;
         }
 
-        return (string) $file->storeAs('covers', $randomFilename, 'public');
+        throw ValidationException::withMessages([
+            'cover' => 'Berkas gambar sampul tidak dapat diproses ulang secara aman. Pastikan file JPG, PNG, atau WEBP tidak rusak.',
+        ]);
     }
 
     /**

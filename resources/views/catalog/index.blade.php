@@ -1,6 +1,6 @@
 <x-app-layout title="Katalog Buku" header="Katalog Buku">
     <div class="space-y-7">
-        <!-- Pencarian & Saringan -->
+        {{-- Pencarian & Saringan --}}
         <div class="rtb-card rounded-2xl p-5 sm:p-6">
             <div class="mb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
                 <div>
@@ -83,7 +83,7 @@
             @endif
         </div>
 
-        <!-- Daftar Buku Grid -->
+        {{-- Daftar Buku Grid --}}
         @if ($books->isEmpty())
             <div class="rtb-card rounded-2xl p-14 text-center">
                 <div class="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 mx-auto mb-4 flex items-center justify-center text-slate-400">

@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 
@@ -24,16 +25,26 @@ class ProfileUpdateRequest extends FormRequest
             && $this->filled('email')
             && mb_strtolower(trim((string) $this->input('email'))) !== mb_strtolower($user->email);
 
+        // Hanya cek keunikan email setelah current_password benar agar /profile tidak menjadi oracle enumerasi email
+        $canCheckEmailUniqueness = $isChangingEmail
+            && $this->filled('current_password')
+            && Hash::check((string) $this->input('current_password'), (string) $user->password);
+
+        $emailRules = [
+            'required',
+            'string',
+            'lowercase',
+            'email',
+            'max:150',
+        ];
+
+        if ($canCheckEmailUniqueness) {
+            $emailRules[] = Rule::unique(User::class, 'email')->ignore($user?->id);
+        }
+
         return [
             'name' => ['required', 'string', 'max:150'],
-            'email' => [
-                'required',
-                'string',
-                'lowercase',
-                'email',
-                'max:150',
-                Rule::unique(User::class, 'email')->ignore($user?->id),
-            ],
+            'email' => $emailRules,
             'current_password' => [
                 $isChangingEmail ? 'required' : 'nullable',
                 'required_with:password',

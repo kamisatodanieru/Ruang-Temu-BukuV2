@@ -208,12 +208,56 @@ class GuestAndMemberSecurityTest extends TestCase
 
     public function test_dummy_password_hash_matches_configured_bcrypt_rounds(): void
     {
-        config(['hashing.bcrypt.rounds' => 6]);
-
+        config(['hashing.bcrypt.rounds' => 12]);
         $request = new LoginRequest;
-        $hash = $request->dummyPasswordHash();
+        $hash12 = $request->dummyPasswordHash();
+        $this->assertStringStartsWith('$2y$12$', $hash12);
+        $this->assertSame($hash12, $request->dummyPasswordHash());
 
-        $this->assertStringStartsWith('$2y$06$', $hash);
+        config(['hashing.bcrypt.rounds' => 6]);
+        $hash6 = $request->dummyPasswordHash();
+        $this->assertStringStartsWith('$2y$06$', $hash6);
+        $this->assertSame($hash6, Cache::get('auth:dummy_bcrypt_hash:v1:6'));
+    }
+
+    public function test_failed_login_and_password_reset_enforce_timebox_equalization(): void
+    {
+        config(['auth.timing_equalization_ms' => 120]);
+
+        $user = User::factory()->anggota()->create([
+            'email' => 'timing.target@example.com',
+            'password' => 'CorrectPassphrase123!',
+        ]);
+
+        // 1. Login gagal: baik email terdaftar maupun tidak terdaftar ditahan minimal 120ms oleh Timebox
+        $t0 = microtime(true);
+        $this->from(route('login'))->post(route('login'), [
+            'email' => $user->email,
+            'password' => 'WrongPassword123!',
+        ])->assertSessionHasErrors('email');
+        $elapsedExistingLoginMs = (microtime(true) - $t0) * 1000;
+
+        $t1 = microtime(true);
+        $this->from(route('login'))->post(route('login'), [
+            'email' => 'tidak.terdaftar@example.com',
+            'password' => 'WrongPassword123!',
+        ])->assertSessionHasErrors('email');
+        $elapsedUnknownLoginMs = (microtime(true) - $t1) * 1000;
+
+        $this->assertGreaterThanOrEqual(100, $elapsedExistingLoginMs);
+        $this->assertGreaterThanOrEqual(100, $elapsedUnknownLoginMs);
+
+        // 2. Reset password gagal: juga ditahan oleh Timebox untuk menyamakan durasi
+        $t2 = microtime(true);
+        $this->from(route('password.reset', ['token' => 'invalid-token']))->post(route('password.store'), [
+            'token' => 'invalid-token',
+            'email' => 'tidak.terdaftar@example.com',
+            'password' => 'NewSecurePass12345!',
+            'password_confirmation' => 'NewSecurePass12345!',
+        ])->assertSessionHasErrors('email');
+        $elapsedResetMs = (microtime(true) - $t2) * 1000;
+
+        $this->assertGreaterThanOrEqual(100, $elapsedResetMs);
     }
 
     public function test_payment_initiation_respects_atomic_lock(): void

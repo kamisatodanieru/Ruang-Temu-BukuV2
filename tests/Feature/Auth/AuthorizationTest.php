@@ -177,15 +177,33 @@ class AuthorizationTest extends TestCase
         $resNameOnly->assertRedirect(route('profile.edit'));
         $this->assertSame('Nama Saja Diubah', $member->fresh()->name);
 
-        // Mengubah email tanpa current_password wajib ditolak
+        // Mengubah email tanpa current_password wajib ditolak tanpa membocorkan apakah email target sudah terdaftar
+        $otherAdmin = User::factory()->admin()->create([
+            'email' => 'rahasia.admin@example.com',
+        ]);
+
         $resEmailNoPass = $this->actingAs($member)
             ->from(route('profile.edit'))
             ->put(route('profile.update'), [
                 'name' => 'Nama Saja Diubah',
-                'email' => 'diambilalih@example.com',
+                'email' => $otherAdmin->email,
             ]);
         $resEmailNoPass->assertRedirect(route('profile.edit'));
         $resEmailNoPass->assertSessionHasErrors('current_password');
+        $resEmailNoPass->assertSessionDoesntHaveErrors('email');
+        $this->assertSame('awal@example.com', $member->fresh()->email);
+
+        // Dengan current_password salah juga tidak boleh membocorkan status duplikasi email target
+        $resEmailWrongPass = $this->actingAs($member)
+            ->from(route('profile.edit'))
+            ->put(route('profile.update'), [
+                'name' => 'Nama Saja Diubah',
+                'email' => $otherAdmin->email,
+                'current_password' => 'SalahTotalPassword123!',
+            ]);
+        $resEmailWrongPass->assertRedirect(route('profile.edit'));
+        $resEmailWrongPass->assertSessionHasErrors('current_password');
+        $resEmailWrongPass->assertSessionDoesntHaveErrors('email');
         $this->assertSame('awal@example.com', $member->fresh()->email);
     }
 }

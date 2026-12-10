@@ -714,4 +714,49 @@ class BackupManagementTest extends TestCase
                 && ($request['operation'] ?? null) === 'backup.create';
         });
     }
+
+    public function test_verify_upload_rejects_zip_bomb_and_restore_test_masks_raw_exceptions(): void
+    {
+        $admin = User::factory()->admin()->create();
+
+        // 1. Buat arsip Zip Bomb sintetis (~12 MB nol terkompresi menjadi ~12 KB -> rasio > 200x)
+        $bombZipPath = tempnam(sys_get_temp_dir(), 'rtb_bomb_');
+        $zip = new ZipArchive;
+        $zip->open($bombZipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+        $zip->addFromString('manifest.json', '{"backup_version":"2.0","files_checksum":{"database.sql":"abc"}}');
+        $zip->addFromString('database.sql', str_repeat('0', 12 * 1024 * 1024));
+        $zip->close();
+
+        $bombUpload = UploadedFile::fake()->createWithContent('bomb.zip', (string) file_get_contents($bombZipPath));
+        @unlink($bombZipPath);
+
+        $bombRes = $this->actingAs($admin)->post(route('admin.backups.verify-upload'), [
+            'backup_file' => $bombUpload,
+        ]);
+
+        $bombRes->assertRedirect(route('admin.backups.index'));
+        $bombRes->assertSessionHas('error');
+        $bombRes->assertSessionHas('verification_report', function (array $report): bool {
+            return $report['valid'] === false
+                && str_contains(strtolower(implode(' ', $report['errors'])), 'zip bomb');
+        });
+
+        // 2. Uji bahwa exception mentah saat testRestore tidak dibocorkan ke pesan flash UI
+        config(['library.backup.archive_password' => 'MaskErrKey123!']);
+        $realService = app(BackupService::class);
+        $created = $realService->createBackup('db', $admin);
+
+        $this->partialMock(BackupService::class, function ($mock) use ($created): void {
+            $mock->shouldReceive('testRestore')
+                ->once()
+                ->with($created['filename'])
+                ->andThrow(new \RuntimeException('SQLSTATE[HY000] internal secret path C:\\xampp\\secret.sql'));
+        });
+
+        $failRes = $this->actingAs($admin)->post(route('admin.backups.restore-test', $created['filename']));
+        $failRes->assertRedirect(route('admin.backups.index'));
+        $errorFlash = (string) $failRes->getSession()->get('error');
+        $this->assertStringNotContainsString('SQLSTATE', $errorFlash);
+        $this->assertStringNotContainsString('secret.sql', $errorFlash);
+    }
 }

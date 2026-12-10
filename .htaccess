@@ -11,13 +11,23 @@ Options -Indexes
 
     # Blokir akses langsung ke file sensitif dan direktori internal
     RewriteRule ^(\.|AGENT\.md|PRD\.md|PRD-v2\.md|README\.md|.*\.(docx|pdf|sql|zip)|composer\.(json|lock)|package(-lock)?\.json|phpunit\.xml|vite\.config\.js|artisan) - [F,L,NC]
-    RewriteRule ^(app|bootstrap|config|database|lang|laporan|resources|routes|tests|vendor)(/|$) - [F,L,NC]
+    RewriteRule ^(app|bootstrap|config|database|lang|laporan|node_modules|resources|routes|tests|vendor)(/|$) - [F,L,NC]
     RewriteRule ^storage/?$ - [F,L,NC]
     RewriteRule ^storage/(app|framework|logs)(/|$) - [F,L,NC]
 
-    # Paksa seluruh akses HTTP ke HTTPS
+    # Paksa seluruh akses HTTP ke HTTPS:
+    # - Hanya percaya X-Forwarded-Proto dari proxy loopback lokal (127.0.0.1 / ::1)
+    # - Tolak Host Header tak dikenal pada koneksi HTTP polos (anti Host Header Open Redirect)
+    # Catatan produksi: tambahkan domain produksi resmi Anda ke pola allowlist HTTP_HOST di bawah
     RewriteCond %{HTTPS} !=on
-    RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+    RewriteCond %{REMOTE_ADDR} !^(127\.0\.0\.1|::1)$ [OR]
+    RewriteCond %{HTTP:X-Forwarded-Proto} !^https$ [NC]
+    RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1|\[::1\]|[a-z0-9-]+\.trycloudflare\.com)(:\d+)?$ [NC]
+    RewriteRule ^ - [F,L]
+
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{REMOTE_ADDR} !^(127\.0\.0\.1|::1)$ [OR]
+    RewriteCond %{HTTP:X-Forwarded-Proto} !^https$ [NC]
     RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
     # Arahkan seluruh request secara internal ke direktori public/

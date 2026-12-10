@@ -1,6 +1,6 @@
 <x-app-layout title="Kategori" header="Kategori Buku">
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <!-- Form Tambah Kategori -->
+        {{-- Form Tambah Kategori --}}
         <div class="lg:col-span-1">
             <div class="rtb-card rounded-2xl p-6">
                 <h2 class="font-serif text-base font-semibold text-slate-900 mb-1">Tambah Kategori</h2>
@@ -26,7 +26,7 @@
             </div>
         </div>
 
-        <!-- Tabel Daftar Kategori -->
+        {{-- Tabel Daftar Kategori --}}
         <div class="lg:col-span-2">
             <div class="rtb-card rounded-2xl overflow-hidden">
                 <div class="overflow-x-auto">

@@ -181,10 +181,10 @@ class ReportAndAuditLogTest extends TestCase
             'action' => ActivityLog::ACTION_ACCESS_DENIED,
         ]);
 
-        // Akses lintas kepemilikan (LoanPolicy -> AuthorizationException -> 403) wajib tercatat
+        // Akses lintas kepemilikan (disamarkan 404 anti-ID enumeration) tetap wajib tercatat ke audit log
         $otherMember = User::factory()->anggota()->create();
         $otherLoan = Loan::factory()->create(['member_id' => $otherMember->id]);
-        $this->actingAs($anggota)->get(route('member.loans.show', $otherLoan))->assertForbidden();
+        $this->actingAs($anggota)->get(route('member.loans.show', $otherLoan))->assertNotFound();
 
         $this->assertSame(
             2,

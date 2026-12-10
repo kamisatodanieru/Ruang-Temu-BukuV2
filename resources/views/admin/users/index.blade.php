@@ -1,6 +1,6 @@
 <x-app-layout title="Pengguna" header="Kelola Pengguna">
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <!-- Form Tambah Akun -->
+        {{-- Form Tambah Akun --}}
         <div class="lg:col-span-1">
             <div class="rtb-card rounded-2xl p-6">
                 <h2 class="font-serif text-base font-semibold text-slate-900 mb-1">Tambah Pengguna</h2>
@@ -89,7 +89,7 @@
             </div>
         </div>
 
-        <!-- Daftar Pengguna -->
+        {{-- Daftar Pengguna --}}
         <div class="lg:col-span-2 space-y-4">
             @error('user')
                 <div role="alert" class="rounded-2xl bg-rose-50 border border-rose-200 p-4 text-sm text-rose-800">

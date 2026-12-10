@@ -24,6 +24,18 @@ class BackupService
 
     private const RESTORE_STATUS_FILENAME = 'backup_restore_status.json';
 
+    private const MAX_ARCHIVE_ENTRIES = 5000;
+
+    private const MAX_MANIFEST_UNCOMPRESSED_BYTES = 2 * 1024 * 1024;
+
+    private const MAX_ENTRY_UNCOMPRESSED_BYTES = 100 * 1024 * 1024;
+
+    private const MAX_TOTAL_UNCOMPRESSED_BYTES = 250 * 1024 * 1024;
+
+    private const MAX_SUSPICIOUS_RATIO_MIN_BYTES = 10 * 1024 * 1024;
+
+    private const MAX_COMPRESSION_RATIO = 200;
+
     private bool $backupLockHeld = false;
 
     /**
@@ -505,6 +517,26 @@ class BackupService
         }
 
         try {
+            // Pra-pemeriksaan anti-Zip Bomb sebelum membaca atau mengekstrak byte apa pun ke memori
+            $bombError = $this->detectZipBombMetadata($zip);
+            if ($bombError !== null) {
+                $errors[] = $bombError;
+
+                return $this->buildVerificationReport(
+                    valid: false,
+                    filename: $filename,
+                    archiveSha256: $archiveSha256,
+                    expectedSha256: $normalizedExpected,
+                    sha256Matched: $sha256Matched,
+                    signatureValid: false,
+                    checkedFiles: 0,
+                    encrypted: false,
+                    encryptionAlgorithm: 'none',
+                    errors: $errors,
+                    manifest: null,
+                );
+            }
+
             $manifestStat = $zip->statName('manifest.json');
             $manifestEncrypted = is_array($manifestStat)
                 && (($manifestStat['encryption_method'] ?? 0) === ZipArchive::EM_AES_256);
@@ -533,11 +565,11 @@ class BackupService
                 $zip->setPassword($password);
             }
 
-            $manifestRaw = @$zip->getFromName('manifest.json');
-            if ($manifestRaw === false) {
+            $manifestRaw = $this->readZipEntryBounded($zip, 'manifest.json', self::MAX_MANIFEST_UNCOMPRESSED_BYTES);
+            if ($manifestRaw === null) {
                 $errors[] = $manifestEncrypted
-                    ? 'Kata sandi enkripsi arsip tidak cocok atau manifest rusak.'
-                    : 'Data informasi arsip tidak ditemukan.';
+                    ? 'Kata sandi enkripsi arsip tidak cocok, manifest rusak, atau ukuran manifest melampaui batas aman.'
+                    : 'Data informasi arsip tidak ditemukan atau melampaui batas ukuran aman.';
 
                 return $this->buildVerificationReport(
                     valid: false,
@@ -617,6 +649,8 @@ class BackupService
             if (! is_array($checksums) || $checksums === [] || ! isset($checksums['database.sql'])) {
                 $errors[] = 'Daftar pemeriksaan berkas pada arsip tidak lengkap.';
             } else {
+                $totalExtractedBytes = 0;
+
                 foreach ($checksums as $entryName => $expectedHash) {
                     $entryNameStr = (string) $entryName;
                     if ($isEncrypted) {
@@ -626,25 +660,37 @@ class BackupService
                         }
                     }
 
-                    $entryContent = @$zip->getFromName($entryNameStr);
-                    if ($entryContent === false) {
+                    $remainingTotalBudget = max(0, self::MAX_TOTAL_UNCOMPRESSED_BYTES - $totalExtractedBytes);
+                    $entryBudget = min(self::MAX_ENTRY_UNCOMPRESSED_BYTES, $remainingTotalBudget);
+
+                    $streamed = $this->hashZipEntryBounded(
+                        $zip,
+                        $entryNameStr,
+                        $entryBudget,
+                        checkSqlMarkers: $entryNameStr === 'database.sql',
+                    );
+
+                    if ($streamed['status'] === 'exceeded') {
+                        $errors[] = "Ukuran hasil ekstrak berkas {$entryNameStr} melebihi batas aman (potensi zip bomb).";
+                        break;
+                    }
+
+                    if ($streamed['status'] !== 'ok' || $streamed['sha256'] === null) {
                         $errors[] = "Berkas {$entryNameStr} gagal dibaca atau kata sandi tidak cocok.";
 
                         continue;
                     }
 
-                    $actualHash = hash('sha256', $entryContent);
-                    if (! hash_equals((string) $expectedHash, $actualHash)) {
+                    $totalExtractedBytes += $streamed['bytes'];
+
+                    if (! hash_equals((string) $expectedHash, $streamed['sha256'])) {
                         $errors[] = "Berkas {$entryNameStr} rusak atau telah diubah.";
 
                         continue;
                     }
 
-                    if ($entryNameStr === 'database.sql') {
-                        if (! str_starts_with($entryContent, self::SQL_HEADER_MARKER)
-                            || ! str_contains($entryContent, self::SQL_FOOTER_MARKER)) {
-                            $errors[] = 'Isi berkas basis data tidak utuh.';
-                        }
+                    if ($entryNameStr === 'database.sql' && ! $streamed['sql_markers_valid']) {
+                        $errors[] = 'Isi berkas basis data tidak utuh.';
                     }
 
                     $checkedFiles++;
@@ -1630,6 +1676,7 @@ class BackupService
     {
         $tempSqlite = $this->createTempFilePath('rtb_restore_sqlite_');
         $pdo = null;
+        $stmt = null;
         $errors = [];
         $tablesVerified = 0;
         $totalRecordsVerified = 0;
@@ -1647,6 +1694,11 @@ class BackupService
                 $safeTable = str_replace('`', '', $table);
                 $stmt = $pdo->query("SELECT COUNT(*) FROM `{$safeTable}`");
                 $actualCount = $stmt !== false ? (int) $stmt->fetchColumn() : -1;
+                if ($stmt !== false) {
+                    $stmt->closeCursor();
+                }
+                $stmt = null;
+
                 if ($actualCount !== $expectedCount) {
                     $errors[] = "Jumlah baris tabel {$table} tidak cocok (diharapkan {$expectedCount}, aktual {$actualCount}).";
 
@@ -1659,7 +1711,9 @@ class BackupService
         } catch (Throwable $e) {
             $errors[] = $e->getMessage();
         } finally {
+            $stmt = null;
             $pdo = null;
+            gc_collect_cycles();
             if (is_file($tempSqlite)) {
                 @unlink($tempSqlite);
             }
@@ -2087,6 +2141,165 @@ class BackupService
         }
 
         return $tempFile;
+    }
+
+    /**
+     * Periksa metadata header ZIP terhadap potensi Zip Bomb (jumlah entri, ukuran hasil ekstrak, dan rasio kompresi).
+     */
+    private function detectZipBombMetadata(ZipArchive $zip): ?string
+    {
+        if ($zip->numFiles > self::MAX_ARCHIVE_ENTRIES) {
+            return 'Jumlah berkas di dalam arsip melebihi batas aman.';
+        }
+
+        $totalUncompressed = 0;
+
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $stat = $zip->statIndex($i);
+            if (! is_array($stat)) {
+                continue;
+            }
+
+            $entryName = (string) ($stat['name'] ?? '');
+            $uncompressed = (int) ($stat['size'] ?? 0);
+            $compressed = (int) ($stat['comp_size'] ?? 0);
+
+            if ($uncompressed < 0 || $uncompressed > self::MAX_ENTRY_UNCOMPRESSED_BYTES) {
+                return "Ukuran hasil ekstrak berkas {$entryName} melebihi batas aman (potensi zip bomb).";
+            }
+
+            if ($entryName === 'manifest.json' && $uncompressed > self::MAX_MANIFEST_UNCOMPRESSED_BYTES) {
+                return 'Ukuran berkas manifest.json melebihi batas aman.';
+            }
+
+            if ($uncompressed >= self::MAX_SUSPICIOUS_RATIO_MIN_BYTES
+                && ($compressed <= 0 || ($uncompressed / $compressed) > self::MAX_COMPRESSION_RATIO)) {
+                return "Terdeteksi rasio kompresi tidak wajar pada berkas {$entryName} (potensi zip bomb).";
+            }
+
+            $totalUncompressed += $uncompressed;
+            if ($totalUncompressed > self::MAX_TOTAL_UNCOMPRESSED_BYTES) {
+                return 'Total ukuran hasil ekstrak arsip melebihi batas aman (potensi zip bomb).';
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Baca isi entri ZIP kecil (mis. manifest.json) secara streaming dengan batas byte ketat.
+     */
+    private function readZipEntryBounded(ZipArchive $zip, string $entryName, int $maxBytes): ?string
+    {
+        $stream = @$zip->getStream($entryName);
+        if (! is_resource($stream)) {
+            return null;
+        }
+
+        $buffer = '';
+        $total = 0;
+
+        try {
+            while (! feof($stream)) {
+                $chunk = @fread($stream, 65536);
+                if ($chunk === false) {
+                    return null;
+                }
+                if ($chunk === '') {
+                    break;
+                }
+
+                $total += strlen($chunk);
+                if ($total > $maxBytes) {
+                    return null;
+                }
+
+                $buffer .= $chunk;
+            }
+        } finally {
+            fclose($stream);
+        }
+
+        return $buffer !== '' ? $buffer : null;
+    }
+
+    /**
+     * Hitung SHA-256 entri ZIP secara streaming dengan pembatasan ukuran ekstrak aktual (anti forged-header Zip Bomb).
+     *
+     * @return array{status: 'ok'|'error'|'exceeded', sha256: string|null, bytes: int, sql_markers_valid: bool}
+     */
+    private function hashZipEntryBounded(ZipArchive $zip, string $entryName, int $maxBytes, bool $checkSqlMarkers = false): array
+    {
+        $stream = @$zip->getStream($entryName);
+        if (! is_resource($stream)) {
+            return [
+                'status' => 'error',
+                'sha256' => null,
+                'bytes' => 0,
+                'sql_markers_valid' => false,
+            ];
+        }
+
+        $hashCtx = hash_init('sha256');
+        $bytes = 0;
+        $headerBuffer = '';
+        $tailBuffer = '';
+        $headerNeeded = strlen(self::SQL_HEADER_MARKER);
+        $tailWindow = strlen(self::SQL_FOOTER_MARKER) + 64;
+
+        try {
+            while (! feof($stream)) {
+                $chunk = @fread($stream, 65536);
+                if ($chunk === false) {
+                    return [
+                        'status' => 'error',
+                        'sha256' => null,
+                        'bytes' => $bytes,
+                        'sql_markers_valid' => false,
+                    ];
+                }
+                if ($chunk === '') {
+                    break;
+                }
+
+                $chunkLen = strlen($chunk);
+                $bytes += $chunkLen;
+                if ($bytes > $maxBytes) {
+                    return [
+                        'status' => 'exceeded',
+                        'sha256' => null,
+                        'bytes' => $bytes,
+                        'sql_markers_valid' => false,
+                    ];
+                }
+
+                hash_update($hashCtx, $chunk);
+
+                if ($checkSqlMarkers) {
+                    if (strlen($headerBuffer) < $headerNeeded) {
+                        $headerBuffer .= substr($chunk, 0, $headerNeeded - strlen($headerBuffer));
+                    }
+
+                    $tailBuffer .= $chunk;
+                    if (strlen($tailBuffer) > $tailWindow) {
+                        $tailBuffer = substr($tailBuffer, -$tailWindow);
+                    }
+                }
+            }
+        } finally {
+            fclose($stream);
+        }
+
+        $sqlMarkersValid = ! $checkSqlMarkers
+            || (str_starts_with($headerBuffer, self::SQL_HEADER_MARKER)
+                && str_contains($tailBuffer, self::SQL_FOOTER_MARKER));
+
+        return [
+            'status' => 'ok',
+            'sha256' => hash_final($hashCtx),
+            'bytes' => $bytes,
+            'sql_markers_valid' => $sqlMarkersValid,
+        ];
     }
 
     public function formatBytes(int $bytes): string

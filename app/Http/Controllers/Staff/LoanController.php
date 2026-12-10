@@ -130,8 +130,7 @@ class LoanController extends Controller
 
         $loanService->approveLoan($loan, $request->user(), $request);
 
-        return redirect()
-            ->back()
+        return $this->safeRedirectBack($request, route('staff.loans.show', $loan))
             ->with('success', 'Permintaan peminjaman berhasil disetujui. Buku kini berstatus sedang dipinjam.');
     }
 
@@ -146,8 +145,7 @@ class LoanController extends Controller
             request: $request,
         );
 
-        return redirect()
-            ->back()
+        return $this->safeRedirectBack($request, route('staff.loans.show', $loan))
             ->with('success', 'Permintaan peminjaman telah ditolak.');
     }
 
@@ -157,8 +155,7 @@ class LoanController extends Controller
 
         $loanService->returnLoan($loan, $request->user(), $request);
 
-        return redirect()
-            ->back()
+        return $this->safeRedirectBack($request, route('staff.loans.show', $loan))
             ->with('success', 'Pengembalian buku berhasil dikonfirmasi dan stok tersedia telah diperbarui.');
     }
 }

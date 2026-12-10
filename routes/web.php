@@ -38,7 +38,7 @@ Route::middleware('throttle:120,1')->group(function () {
 
 Route::middleware('guest')->group(function () {
     Route::get('captcha/{context}', [CaptchaController::class, 'image'])
-        ->whereIn('context', ['login', 'register'])
+        ->whereIn('context', ['login', 'register', 'forgot-password'])
         ->middleware('throttle:30,1')
         ->name('captcha.image');
 

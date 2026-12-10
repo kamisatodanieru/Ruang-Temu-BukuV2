@@ -1,6 +1,6 @@
 <x-app-layout title="Buku Saya" header="Peminjaman Saya">
     <div class="space-y-6">
-        <!-- Ringkasan Kuota & Status -->
+        {{-- Ringkasan Kuota & Status --}}
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div class="rtb-reveal rtb-stagger-1 rtb-card rtb-card-hover rounded-2xl p-5">
                 <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Kuota Aktif</p>
@@ -32,7 +32,7 @@
             </div>
         </div>
 
-        <!-- Saring Status -->
+        {{-- Saring Status --}}
         <div class="rtb-card rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
             <form method="GET" action="{{ route('member.loans.index') }}" class="flex flex-wrap items-center gap-3">
                 <label for="status" class="text-sm font-medium text-slate-700">Status:</label>
@@ -56,7 +56,7 @@
             </form>
         </div>
 
-        <!-- Daftar Transaksi Peminjaman Anggota -->
+        {{-- Daftar Transaksi Peminjaman Anggota --}}
         <div class="rtb-card rounded-2xl overflow-hidden">
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-slate-200 text-sm">

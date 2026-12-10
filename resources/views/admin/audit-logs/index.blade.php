@@ -18,7 +18,7 @@
             </div>
         @endisset
 
-        <!-- Pencarian & Saring -->
+        {{-- Pencarian & Saring --}}
         <div class="rtb-card rounded-2xl p-5">
             <form method="GET" action="{{ route('admin.audit-logs.index') }}" class="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div class="sm:col-span-2">
@@ -49,7 +49,7 @@
             </form>
         </div>
 
-        <!-- Tabel Catatan Aktivitas -->
+        {{-- Tabel Catatan Aktivitas --}}
         <div class="rtb-card rounded-2xl overflow-hidden">
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-slate-200 text-sm">

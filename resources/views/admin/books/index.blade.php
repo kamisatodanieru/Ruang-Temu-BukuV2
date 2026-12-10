@@ -1,6 +1,6 @@
 <x-app-layout title="Kelola Buku" header="Kelola Buku">
     <div class="space-y-5">
-        <!-- Pencarian & Tombol Tambah -->
+        {{-- Pencarian & Tombol Tambah --}}
         <div class="rtb-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <form method="GET" action="{{ route('admin.books.index') }}" class="flex-1 grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
@@ -38,7 +38,7 @@
             </div>
         </div>
 
-        <!-- Tabel Koleksi Buku -->
+        {{-- Tabel Koleksi Buku --}}
         <div class="rtb-card rounded-2xl overflow-hidden">
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-slate-200 text-sm">

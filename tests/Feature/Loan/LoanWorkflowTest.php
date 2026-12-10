@@ -129,9 +129,9 @@ class LoanWorkflowTest extends TestCase
         $borrowedLoanA = Loan::factory()->borrowed()->create(['member_id' => $memberA->id]);
         $pendingLoanB = Loan::factory()->create(['member_id' => $memberB->id]);
 
-        // IDOR test: Member A tidak dapat melihat atau membatalkan transaksi Member B
-        $this->actingAs($memberA)->get(route('member.loans.show', $pendingLoanB))->assertForbidden();
-        $this->actingAs($memberA)->patch(route('member.loans.cancel', $pendingLoanB))->assertForbidden();
+        // IDOR test: Member A tidak dapat melihat atau membatalkan transaksi Member B (disamarkan 404 anti-ID enumeration)
+        $this->actingAs($memberA)->get(route('member.loans.show', $pendingLoanB))->assertNotFound();
+        $this->actingAs($memberA)->patch(route('member.loans.cancel', $pendingLoanB))->assertNotFound();
         $this->assertSame(LoanStatus::Pending, $pendingLoanB->fresh()->status);
 
         // Member A tidak dapat membatalkan pinjamannya yang sudah Borrowed

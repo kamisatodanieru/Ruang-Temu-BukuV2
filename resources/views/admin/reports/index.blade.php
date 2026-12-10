@@ -1,6 +1,6 @@
 <x-app-layout title="Laporan" header="Laporan Peminjaman">
     <div class="space-y-6">
-        <!-- Header Khusus Mode Cetak -->
+        {{-- Header Khusus Mode Cetak --}}
         <div class="hidden print:block border-b-2 border-slate-900 pb-4 mb-6">
             <h1 class="font-serif text-xl font-bold text-slate-900">RUANG TEMU BUKU — LAPORAN PEMINJAMAN</h1>
             <p class="text-xs text-slate-600 mt-1 font-mono">
@@ -11,7 +11,7 @@
             </p>
         </div>
 
-        <!-- Panel Saringan & Ekspor -->
+        {{-- Panel Saringan & Ekspor --}}
         <div class="print:hidden rtb-card rounded-2xl p-5 sm:p-6 space-y-4">
             <form method="GET" action="{{ route('admin.reports.index') }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
                 <div class="lg:col-span-2">
@@ -76,7 +76,7 @@
             </form>
         </div>
 
-        <!-- Tabel Laporan -->
+        {{-- Tabel Laporan --}}
         <div class="rtb-card rounded-2xl overflow-hidden print:border-slate-400 print:shadow-none">
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-slate-200 text-sm">

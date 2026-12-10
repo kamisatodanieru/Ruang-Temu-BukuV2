@@ -114,4 +114,16 @@ return [
 
     'password_timeout' => (int) env('AUTH_PASSWORD_TIMEOUT', 1800),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Authentication Timing Equalization Window (Milliseconds)
+    |--------------------------------------------------------------------------
+    |
+    | Batas waktu respons minimum (Timebox) untuk respons kegagalan autentikasi
+    | dan reset kata sandi guna meredam timing side-channel user enumeration.
+    |
+    */
+
+    'timing_equalization_ms' => max(0, (int) env('AUTH_TIMING_EQUALIZATION_MS', 500)),
+
 ];

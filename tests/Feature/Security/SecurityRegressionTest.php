@@ -15,6 +15,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
 
 class SecurityRegressionTest extends TestCase
@@ -297,6 +298,10 @@ class SecurityRegressionTest extends TestCase
 
         $hijackRes->assertRedirect(route('login'));
         $hijackRes->assertSessionHasErrors('email');
+        $this->assertStringNotContainsString(
+            'perangkat/peramban',
+            (string) $hijackRes->getSession()->get('errors')?->first('email')
+        );
         $this->assertGuest();
 
         $this->assertDatabaseHas('activity_logs', [
@@ -412,5 +417,114 @@ class SecurityRegressionTest extends TestCase
         ]);
         $anggotaLogin->assertRedirect(route('dashboard'));
         $anggotaLogin->assertCookie($recallerName);
+    }
+
+    public function test_health_endpoint_is_disabled_local_serve_is_disabled_and_csp_and_rate_headers_are_tightened(): void
+    {
+        // Endpoint /up bawaan Laravel dinonaktifkan dan 404 tetap menerima global security headers
+        $healthRes = $this->get('/up');
+        $healthRes->assertNotFound();
+        $healthRes->assertHeader('X-Content-Type-Options', 'nosniff');
+        $healthRes->assertHeader('X-Frame-Options', 'SAMEORIGIN');
+        $healthRes->assertHeaderMissing('X-Powered-By');
+
+        $this->assertFalse((bool) config('filesystems.disks.local.serve'));
+        $this->assertFalse(Route::has('storage.local'));
+
+        // Halaman publik (/catalog) tidak membocorkan vendor Midtrans pada CSP, tanpa X-RateLimit-*, dan bebas komentar HTML
+        config(['midtrans.is_production' => false]);
+        $catalogRes = $this->get(route('catalog.index'));
+        $catalogRes->assertOk();
+        $catalogRes->assertHeaderMissing('X-RateLimit-Limit');
+        $catalogRes->assertHeaderMissing('X-RateLimit-Remaining');
+        $catalogRes->assertDontSee('<!--', false);
+
+        $publicCsp = (string) $catalogRes->headers->get('Content-Security-Policy');
+        $this->assertStringNotContainsString('midtrans.com', $publicCsp);
+        $this->assertStringContainsString("img-src 'self' data: blob:;", $publicCsp);
+
+        // Origin Midtrans hanya dibuka di halaman pembayaran denda anggota dan mengikuti midtrans.is_production
+        $member = User::factory()->anggota()->create();
+        $loan = Loan::factory()->borrowed()->create(['member_id' => $member->id]);
+
+        $sandboxLoanCsp = (string) $this->actingAs($member)
+            ->get(route('member.loans.show', $loan))
+            ->headers->get('Content-Security-Policy');
+        $this->assertStringContainsString('https://app.sandbox.midtrans.com', $sandboxLoanCsp);
+        $this->assertStringNotContainsString('https://app.midtrans.com', $sandboxLoanCsp);
+
+        config(['midtrans.is_production' => true]);
+        $prodLoanCsp = (string) $this->actingAs($member)
+            ->get(route('member.loans.show', $loan))
+            ->headers->get('Content-Security-Policy');
+        $this->assertStringContainsString('https://app.midtrans.com', $prodLoanCsp);
+        $this->assertStringNotContainsString('https://app.sandbox.midtrans.com', $prodLoanCsp);
+    }
+
+    public function test_external_referer_never_causes_open_redirect_across_get_validation_and_actions(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $petugas = User::factory()->petugas()->create();
+        $member = User::factory()->anggota()->create();
+        $bookPending = Book::factory()->create(['total_stock' => 3, 'available_stock' => 2]);
+        $bookBorrowed = Book::factory()->create(['total_stock' => 3, 'available_stock' => 2]);
+
+        $pendingLoan = Loan::factory()->create([
+            'member_id' => $member->id,
+            'book_id' => $bookPending->id,
+        ]);
+        $borrowedLoan = Loan::factory()->borrowed()->create([
+            'member_id' => $member->id,
+            'book_id' => $bookBorrowed->id,
+        ]);
+
+        $evilReferer = 'https://evil.attacker.test/phish';
+
+        // 1. POST /forgot-password (guest) dengan Referer eksternal
+        $forgotRes = $this->withHeaders(['Referer' => $evilReferer])
+            ->post(route('password.email'), ['email' => 'nobody@example.com']);
+        $forgotRes->assertRedirect(route('password.request'));
+        $this->assertStringNotContainsString('evil.attacker.test', (string) $forgotRes->headers->get('Location'));
+
+        // 2. POST /login (guest) gagal validasi dengan Referer eksternal tetap dijaga same-origin oleh middleware
+        $loginFailRes = $this->withHeaders(['Referer' => $evilReferer])
+            ->post(route('login'), [
+                'email' => 'not-an-email',
+                'password' => '',
+            ]);
+        $loginFailRes->assertStatus(302);
+        $this->assertStringNotContainsString('evil.attacker.test', (string) $loginFailRes->headers->get('Location'));
+
+        // 3. GET /admin/reports dengan parameter tanggal tidak valid + Referer eksternal
+        $reportRes = $this->actingAs($admin)
+            ->withHeaders(['Referer' => $evilReferer])
+            ->get(route('admin.reports.index', ['start_date' => 'INVALID']));
+        $reportRes->assertRedirect(route('admin.reports.index'));
+        $this->assertStringNotContainsString('evil.attacker.test', (string) $reportRes->headers->get('Location'));
+
+        // 4. PATCH request-return oleh anggota dengan Referer eksternal
+        $returnReqRes = $this->actingAs($member)
+            ->withHeaders(['Referer' => $evilReferer])
+            ->patch(route('member.loans.request-return', $borrowedLoan));
+        $returnReqRes->assertRedirect(route('member.loans.show', $borrowedLoan));
+        $this->assertStringNotContainsString('evil.attacker.test', (string) $returnReqRes->headers->get('Location'));
+
+        // 5. PATCH approve oleh petugas dengan Referer eksternal
+        $approveRes = $this->actingAs($petugas)
+            ->withHeaders(['Referer' => $evilReferer])
+            ->patch(route('staff.loans.approve', $pendingLoan));
+        $approveRes->assertRedirect(route('staff.loans.show', $pendingLoan));
+        $this->assertStringNotContainsString('evil.attacker.test', (string) $approveRes->headers->get('Location'));
+    }
+
+    public function test_login_rejects_oversized_password_above_64_characters(): void
+    {
+        $res = $this->from(route('login'))->post(route('login'), [
+            'email' => 'member@example.com',
+            'password' => str_repeat('A', 65),
+        ]);
+
+        $res->assertRedirect(route('login'));
+        $res->assertSessionHasErrors('password');
     }
 }

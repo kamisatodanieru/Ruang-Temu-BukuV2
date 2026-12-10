@@ -59,7 +59,7 @@ class EnforceSessionSecurity
 
                 return $this->terminateSession(
                     $request,
-                    'Sesi Anda diakhiri demi keamanan karena terdeteksi perubahan perangkat/peramban. Silakan masuk kembali.'
+                    'Sesi Anda telah berakhir. Silakan masuk kembali.'
                 );
             }
         }

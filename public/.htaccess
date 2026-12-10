@@ -1,3 +1,5 @@
+Options -Indexes
+
 <IfModule mod_headers.c>
     Header always unset X-Powered-By
     Header unset X-Powered-By
@@ -5,14 +7,24 @@
 
 <IfModule mod_rewrite.c>
     <IfModule mod_negotiation.c>
-        Options -MultiViews -Indexes
+        Options -MultiViews
     </IfModule>
 
     RewriteEngine On
 
-    # Force HTTP to HTTPS
+    # Force HTTP to HTTPS:
+    # - Hanya percaya X-Forwarded-Proto dari proxy loopback lokal (127.0.0.1 / ::1)
+    # - Tolak Host Header tak dikenal pada koneksi HTTP polos (anti Host Header Open Redirect)
+    # Catatan produksi: tambahkan domain produksi resmi Anda ke pola allowlist HTTP_HOST di bawah
     RewriteCond %{HTTPS} !=on
-    RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+    RewriteCond %{REMOTE_ADDR} !^(127\.0\.0\.1|::1)$ [OR]
+    RewriteCond %{HTTP:X-Forwarded-Proto} !^https$ [NC]
+    RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1|\[::1\]|[a-z0-9-]+\.trycloudflare\.com)(:\d+)?$ [NC]
+    RewriteRule ^ - [F,L]
+
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{REMOTE_ADDR} !^(127\.0\.0\.1|::1)$ [OR]
+    RewriteCond %{HTTP:X-Forwarded-Proto} !^https$ [NC]
     RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
     # Handle Authorization Header

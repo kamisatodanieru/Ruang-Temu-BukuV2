@@ -237,7 +237,7 @@ class ReturnAndDashboardTest extends TestCase
 
         $this->actingAs($memberB)
             ->patch(route('member.loans.request-return', $loanA))
-            ->assertForbidden();
+            ->assertNotFound();
 
         $this->assertSame(LoanStatus::Borrowed, $loanA->fresh()->status);
     }

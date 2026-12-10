@@ -1,6 +1,6 @@
 <x-app-layout title="Beranda" header="Beranda {{ ucfirst($user->role?->name ?? '') }}">
     <div class="space-y-6">
-        <!-- Banner Sambutan -->
+        {{-- Banner Sambutan --}}
         <div class="rtb-card relative overflow-hidden rounded-2xl p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
             <div class="pointer-events-none absolute -right-12 -top-12 w-48 h-48 rounded-full bg-indigo-600/[0.04] blur-2xl"></div>
             <div class="relative z-10">
@@ -99,7 +99,7 @@
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <!-- Transaksi Terbaru -->
+                {{-- Transaksi Terbaru --}}
                 <div class="rtb-reveal rtb-stagger-7 rtb-card rounded-2xl overflow-hidden">
                     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                         <h3 class="font-serif text-base font-semibold text-slate-900">Transaksi Peminjaman Terbaru</h3>
@@ -131,7 +131,7 @@
                     </div>
                 </div>
 
-                <!-- Aktivitas Terbaru -->
+                {{-- Aktivitas Terbaru --}}
                 <div class="rtb-reveal rtb-stagger-8 rtb-card rounded-2xl overflow-hidden">
                     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                         <h3 class="font-serif text-base font-semibold text-slate-900">Aktivitas Sistem Terbaru</h3>
@@ -205,7 +205,7 @@
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <!-- Antrean Persetujuan -->
+                {{-- Antrean Persetujuan --}}
                 <div class="rtb-reveal rtb-stagger-4 rtb-card rounded-2xl overflow-hidden">
                     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                         <h3 class="font-serif text-base font-semibold text-slate-900">Permintaan Menunggu Persetujuan</h3>
@@ -242,7 +242,7 @@
                     </div>
                 </div>
 
-                <!-- Antrean Pengembalian -->
+                {{-- Antrean Pengembalian --}}
                 <div class="rtb-reveal rtb-stagger-5 rtb-card rounded-2xl overflow-hidden">
                     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                         <h3 class="font-serif text-base font-semibold text-slate-900">Pengembalian Perlu Dikonfirmasi</h3>
@@ -317,7 +317,7 @@
                 </div>
             </div>
 
-            <!-- Daftar Buku Aktif -->
+            {{-- Daftar Buku Aktif --}}
             <div class="rtb-reveal rtb-stagger-4 rtb-card rounded-2xl overflow-hidden">
                 <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                     <div class="flex items-center gap-2.5">
@@ -400,7 +400,7 @@
                 </div>
             </div>
 
-            <!-- Riwayat Peminjaman Terbaru -->
+            {{-- Riwayat Peminjaman Terbaru --}}
             <div class="rtb-reveal rtb-stagger-5 rtb-card rounded-2xl overflow-hidden">
                 <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                     <h3 class="font-serif text-base font-semibold text-slate-900">Riwayat Peminjaman Terbaru</h3>

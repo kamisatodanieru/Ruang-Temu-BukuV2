@@ -151,10 +151,10 @@ class MidtransPaymentTest extends TestCase
                 ->andReturn('dummy-snap-token-xyz-123');
         });
 
-        // Anggota lain tidak boleh membayar denda milik member ini (IDOR protection)
+        // Anggota lain tidak boleh membayar denda milik member ini (IDOR protection disamarkan 404 anti-ID enumeration)
         $this->actingAs($otherMember)
             ->postJson(route('member.fines.pay', $fine))
-            ->assertForbidden();
+            ->assertNotFound();
 
         // Pemilik denda memulai pembayaran Snap
         $payResponse = $this->actingAs($member)

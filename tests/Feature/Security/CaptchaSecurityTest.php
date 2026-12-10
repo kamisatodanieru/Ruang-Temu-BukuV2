@@ -73,7 +73,7 @@ class CaptchaSecurityTest extends TestCase
 
     public function test_captcha_endpoint_returns_valid_non_cacheable_png_and_rejects_invalid_context(): void
     {
-        foreach (['login', 'register'] as $context) {
+        foreach (['login', 'register', 'forgot-password'] as $context) {
             [$res, $code] = $this->fetchCaptchaAndCaptureCode($context);
 
             $res->assertOk();
@@ -332,5 +332,47 @@ class CaptchaSecurityTest extends TestCase
             ->assertRedirect(route('login'))
             ->assertSessionHasErrors('captcha');
         $this->assertGuest();
+    }
+
+    public function test_forgot_password_renders_and_enforces_single_use_context_isolated_captcha(): void
+    {
+        $user = User::factory()->anggota()->create([
+            'email' => 'forgot.captcha@example.com',
+        ]);
+
+        $pageRes = $this->get(route('password.request'));
+        $pageRes->assertOk();
+        $this->assertStringContainsString('no-store', (string) $pageRes->headers->get('Cache-Control'));
+        $pageRes->assertSee('id="captcha-image-forgot-password"', false);
+        $pageRes->assertSee('name="captcha"', false);
+        $pageRes->assertSee('name="captcha_token"', false);
+
+        // 1. Kosong -> ditolak
+        $this->post(route('password.email'), [
+            'email' => $user->email,
+        ])->assertRedirect(route('password.request'))
+            ->assertSessionHasErrors('captcha');
+
+        // 2. Konteks login tidak dapat dipakai pada forgot-password (cross-context isolation)
+        [$_, $loginCode] = $this->fetchCaptchaAndCaptureCode('login');
+        $this->post(route('password.email'), [
+            'email' => $user->email,
+            'captcha' => $loginCode,
+        ])->assertRedirect(route('password.request'))
+            ->assertSessionHasErrors('captcha');
+
+        // 3. Kode forgot-password valid hanya berlaku satu kali (anti-replay)
+        [$_, $forgotCode] = $this->fetchCaptchaAndCaptureCode('forgot-password');
+        $this->post(route('password.email'), [
+            'email' => $user->email,
+            'captcha' => $forgotCode,
+        ])->assertRedirect(route('password.request'))
+            ->assertSessionHas('status');
+
+        $this->post(route('password.email'), [
+            'email' => $user->email,
+            'captcha' => $forgotCode,
+        ])->assertRedirect(route('password.request'))
+            ->assertSessionHasErrors('captcha');
     }
 }

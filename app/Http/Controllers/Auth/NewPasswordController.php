@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
+use Illuminate\Support\Timebox;
 use Illuminate\Validation\Rules;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -51,28 +52,38 @@ class NewPasswordController extends Controller
             'token' => (string) $request->input('token'),
         ];
 
-        $status = Password::reset(
-            $credentials,
-            function (User $user) use ($request): void {
-                $user->forceFill([
-                    'password' => Hash::make((string) $request->string('password')),
-                    'remember_token' => Str::random(60),
-                ])->save();
+        $timeboxMicroseconds = max(0, (int) config('auth.timing_equalization_ms', 500)) * 1000;
 
-                // Akhiri seluruh session aktif pengguna untuk mencegah persistensi akses tidak sah
-                DB::table('sessions')->where('user_id', $user->id)->delete();
+        $status = (new Timebox)->call(function (Timebox $timebox) use ($credentials, $request): string {
+            $result = Password::reset(
+                $credentials,
+                function (User $user) use ($request): void {
+                    $user->forceFill([
+                        'password' => Hash::make((string) $request->string('password')),
+                        'remember_token' => Str::random(60),
+                    ])->save();
 
-                event(new PasswordReset($user));
+                    // Akhiri seluruh session aktif pengguna untuk mencegah persistensi akses tidak sah
+                    DB::table('sessions')->where('user_id', $user->id)->delete();
 
-                ActivityLogger::record(
-                    action: 'auth.password_reset',
-                    description: 'Password akun berhasil diatur ulang melalui token.',
-                    subject: $user,
-                    actor: $user,
-                    request: $request,
-                );
+                    event(new PasswordReset($user));
+
+                    ActivityLogger::record(
+                        action: 'auth.password_reset',
+                        description: 'Password akun berhasil diatur ulang melalui token.',
+                        subject: $user,
+                        actor: $user,
+                        request: $request,
+                    );
+                }
+            );
+
+            if ($result === Password::PASSWORD_RESET) {
+                $timebox->returnEarly();
             }
-        );
+
+            return (string) $result;
+        }, $timeboxMicroseconds);
 
         if ($status === Password::PASSWORD_RESET) {
             return redirect()->route('login')->with('status', 'Kata sandi Anda berhasil diperbarui. Silakan masuk dengan kata sandi baru.');

@@ -177,7 +177,7 @@
 
             @if ($loan->status === \App\Enums\LoanStatus::Pending)
                 <div class="pt-6 border-t border-slate-200 grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <!-- Panel Setujui -->
+                    {{-- Panel Setujui --}}
                     <div class="rounded-2xl bg-emerald-50 border border-emerald-200 p-5 flex flex-col justify-between">
                         <div>
                             <h3 class="font-serif text-sm font-semibold text-emerald-950 dark:text-emerald-200">Setujui Peminjaman</h3>
@@ -196,7 +196,7 @@
                         </form>
                     </div>
 
-                    <!-- Panel Tolak Permintaan -->
+                    {{-- Panel Tolak Permintaan --}}
                     <div class="rounded-2xl bg-rose-50 border border-rose-200 p-5">
                         <h3 class="font-serif text-sm font-semibold text-rose-950 dark:text-rose-200">Tolak Permintaan</h3>
                         <form method="POST" action="{{ route('staff.loans.reject', $loan) }}" class="mt-3 space-y-3" novalidate

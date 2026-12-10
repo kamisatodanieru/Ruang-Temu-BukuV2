@@ -308,9 +308,16 @@ class BackupController extends Controller
                 ->with('error', "Uji restore arsip {$filename} gagal: {$errorSummary}")
                 ->with('restore_test_report', $report);
         } catch (Throwable $e) {
+            Log::error('Uji restore arsip cadangan gagal dijalankan.', [
+                'filename' => $filename,
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+                'user_id' => $request->user()?->id,
+            ]);
+
             ActivityLogger::record(
                 action: 'backup.restore_test_failed',
-                description: "Uji restore gagal dijalankan untuk {$filename}: {$e->getMessage()}",
+                description: "Uji restore gagal dijalankan untuk {$filename} ({$e->getMessage()}).",
                 subject: null,
                 actor: $request->user(),
                 request: $request,
@@ -318,7 +325,7 @@ class BackupController extends Controller
 
             return redirect()
                 ->route('admin.backups.index')
-                ->with('error', 'Uji restore gagal dijalankan: '.$e->getMessage());
+                ->with('error', 'Uji restore gagal dijalankan. Periksa konfigurasi database uji restore atau log sistem.');
         }
     }
 

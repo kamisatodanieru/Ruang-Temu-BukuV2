@@ -22,15 +22,33 @@ class SecurityHeadersMiddleware
             @header_remove('X-Powered-By');
         }
         $response->headers->remove('X-Powered-By');
+        $response->headers->remove('X-RateLimit-Limit');
+        $response->headers->remove('X-RateLimit-Remaining');
+
+        // Hanya sertakan origin Midtrans di CSP pada halaman pembayaran denda agar tidak membocorkan vendor/mode di halaman publik
+        $allowMidtrans = $request->routeIs('member.loans.show');
+        $isMidtransProduction = (bool) config('midtrans.is_production', false);
+        $midtransAppOrigin = $isMidtransProduction ? 'https://app.midtrans.com' : 'https://app.sandbox.midtrans.com';
+        $midtransApiOrigin = $isMidtransProduction ? 'https://api.midtrans.com' : 'https://api.sandbox.midtrans.com';
+
+        $scriptSrc = $allowMidtrans
+            ? "script-src 'self' 'nonce-{$nonce}' {$midtransAppOrigin} {$midtransApiOrigin}"
+            : "script-src 'self' 'nonce-{$nonce}'";
+        $frameSrc = $allowMidtrans
+            ? "frame-src 'self' {$midtransAppOrigin}"
+            : "frame-src 'self'";
+        $connectSrc = $allowMidtrans
+            ? "connect-src 'self' {$midtransAppOrigin} {$midtransApiOrigin}"
+            : "connect-src 'self'";
 
         $csp = implode('; ', [
             "default-src 'self'",
-            "script-src 'self' 'nonce-{$nonce}' https://app.sandbox.midtrans.com https://app.midtrans.com https://api.sandbox.midtrans.com https://api.midtrans.com",
+            $scriptSrc,
             "style-src 'self' 'nonce-{$nonce}' https://fonts.googleapis.com",
             "font-src 'self' https://fonts.gstatic.com data:",
-            "img-src 'self' data: blob: https:",
-            "frame-src 'self' https://app.sandbox.midtrans.com https://app.midtrans.com",
-            "connect-src 'self' https://app.sandbox.midtrans.com https://app.midtrans.com https://api.sandbox.midtrans.com https://api.midtrans.com",
+            "img-src 'self' data: blob:",
+            $frameSrc,
+            $connectSrc,
             "frame-ancestors 'self'",
             "form-action 'self'",
             "base-uri 'self'",
@@ -60,11 +78,60 @@ class SecurityHeadersMiddleware
             }
         }
 
-        // Kosongkan body pada respons redirect (3xx) untuk mencegah alert Big Redirect Detected
+        // Cegah Open Redirect lintas domain pada respons 3xx dan kosongkan body untuk mencegah Big Redirect Detected
         if ($response->isRedirection()) {
+            $location = $response->headers->get('Location');
+            if (is_string($location) && ! $this->isSafeRedirectLocation($location, $request)) {
+                $response->headers->set('Location', url('/'));
+            }
             $response->setContent('');
         }
 
         return $response;
+    }
+
+    /**
+     * Pastikan tujuan redirect tetap same-origin (mencegah Open Redirect via Referer / Host spoofing).
+     */
+    private function isSafeRedirectLocation(string $location, Request $request): bool
+    {
+        $trimmed = trim($location);
+        if ($trimmed === '' || preg_match('/[\x00-\x1F\x7F]/', $trimmed) === 1) {
+            return false;
+        }
+
+        // Path relatif internal aman (tolak protocol-relative //evil.com dan /\evil.com)
+        if (str_starts_with($trimmed, '/')) {
+            return ! str_starts_with($trimmed, '//') && ! str_starts_with($trimmed, '/\\');
+        }
+
+        $parsed = parse_url($trimmed);
+        if (! is_array($parsed)) {
+            return false;
+        }
+
+        $scheme = strtolower((string) ($parsed['scheme'] ?? ''));
+        $host = strtolower((string) ($parsed['host'] ?? ''));
+        if (! in_array($scheme, ['http', 'https'], true) || $host === '') {
+            return false;
+        }
+
+        // Tolak URL dengan userinfo (mis. https://trusted.test@evil.com)
+        if (isset($parsed['user']) || isset($parsed['pass'])) {
+            return false;
+        }
+
+        $allowedHosts = ['localhost', '127.0.0.1', '::1', '[::1]'];
+        $appHost = parse_url((string) config('app.url', ''), PHP_URL_HOST);
+        if (is_string($appHost) && $appHost !== '') {
+            $allowedHosts[] = strtolower($appHost);
+        } else {
+            $requestHost = strtolower($request->getHost());
+            if ($requestHost !== '') {
+                $allowedHosts[] = $requestHost;
+            }
+        }
+
+        return in_array($host, array_unique($allowedHosts), true);
     }
 }

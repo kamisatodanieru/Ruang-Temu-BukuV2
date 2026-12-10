@@ -13,8 +13,10 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Illuminate\Support\Timebox;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Validator;
+use Throwable;
 
 class LoginRequest extends FormRequest
 {
@@ -31,7 +33,17 @@ class LoginRequest extends FormRequest
     public const MAX_GLOBAL_EMAIL_ATTEMPTS = 15;
 
     /**
-     * Cache hash dummy per bcrypt cost factor agar waktu komputasi setara akun nyata.
+     * Dummy bcrypt hash pre-computed untuk rounds bawaan (cost 12) agar email tidak terdaftar
+     * tidak memicu Hash::make() + Hash::check() (2x bcrypt) di setiap HTTP request PHP baru.
+     *
+     * @var array<int, string>
+     */
+    private const PRECOMPUTED_DUMMY_HASHES = [
+        12 => '$2y$12$aS2zkuqKuSOMoP9nWPqU8OsYRgjDQvWsfJFNXZ4S3FPwAZBQo71BK',
+    ];
+
+    /**
+     * Cache hash dummy in-process per bcrypt cost factor.
      *
      * @var array<int, string>
      */
@@ -89,7 +101,7 @@ class LoginRequest extends FormRequest
     {
         $rules = [
             'email' => ['required', 'string', 'email', 'max:150'],
-            'password' => ['required', 'string'],
+            'password' => ['required', 'string', 'max:64'],
         ];
 
         if ((bool) config('captcha.enabled', true)) {
@@ -109,6 +121,7 @@ class LoginRequest extends FormRequest
             'email.required' => 'Alamat email wajib diisi.',
             'email.email' => 'Format alamat email tidak valid.',
             'password.required' => 'Password wajib diisi.',
+            'password.max' => 'Kata sandi maksimal 64 karakter.',
             'captcha.required' => 'Kode keamanan (CAPTCHA) wajib diisi.',
         ];
     }
@@ -153,33 +166,40 @@ class LoginRequest extends FormRequest
 
         $email = Str::lower((string) $this->string('email'));
         $password = (string) $this->string('password');
+        $timeboxMicroseconds = max(0, (int) config('auth.timing_equalization_ms', 500)) * 1000;
 
-        $user = User::query()->with('role')->where('email', $email)->first();
+        $user = (new Timebox)->call(function (Timebox $timebox) use ($email, $password): User {
+            $candidate = User::query()->with('role')->where('email', $email)->first();
 
-        if ($user === null) {
-            Hash::check($password, $this->dummyPasswordHash());
-            $this->recordFailedAttempt(
-                email: $email,
-                reason: 'email tidak terdaftar',
-            );
-        }
+            if ($candidate === null) {
+                Hash::check($password, $this->dummyPasswordHash());
+                $this->recordFailedAttempt(
+                    email: $email,
+                    reason: 'email tidak terdaftar',
+                );
+            }
 
-        if (! Hash::check($password, $user->password)) {
-            $this->recordFailedAttempt(
-                email: $email,
-                reason: 'password salah',
-                subject: $user,
-            );
-        }
+            if (! Hash::check($password, $candidate->password)) {
+                $this->recordFailedAttempt(
+                    email: $email,
+                    reason: 'password salah',
+                    subject: $candidate,
+                );
+            }
 
-        if (! $user->isActive()) {
-            $this->recordFailedAttempt(
-                email: $email,
-                reason: 'akun tidak aktif',
-                subject: $user,
-                customMessage: 'Akun Anda tidak aktif. Silakan hubungi administrator perpustakaan.',
-            );
-        }
+            if (! $candidate->isActive()) {
+                $this->recordFailedAttempt(
+                    email: $email,
+                    reason: 'akun tidak aktif',
+                    subject: $candidate,
+                    customMessage: 'Akun Anda tidak aktif. Silakan hubungi administrator perpustakaan.',
+                );
+            }
+
+            $timebox->returnEarly();
+
+            return $candidate;
+        }, $timeboxMicroseconds);
 
         // Larang cookie "Ingat saya" persisten untuk peran istimewa (Admin & Petugas)
         $allowRemember = $user->isAnggota() && $this->boolean('remember');
@@ -190,13 +210,38 @@ class LoginRequest extends FormRequest
     }
 
     /**
-     * Bangkitkan dan cache dummy bcrypt hash dengan rounds yang sama persis seperti akun terdaftar.
+     * Ambil dummy bcrypt hash pre-computed (atau ter-cache lintas request) dengan rounds identik akun nyata,
+     * sehingga pengecekan email tidak terdaftar selalu mengeksekusi tepat 1x Hash::check() (bukan 2x bcrypt).
      */
     public function dummyPasswordHash(): string
     {
-        $rounds = (int) config('hashing.bcrypt.rounds', 12);
+        $rounds = max(4, min(31, (int) config('hashing.bcrypt.rounds', 12)));
 
-        return self::$dummyHashes[$rounds] ??= Hash::make('rtb-dummy-timing-equalizer-secret-key', [
+        if (isset(self::PRECOMPUTED_DUMMY_HASHES[$rounds])) {
+            return self::PRECOMPUTED_DUMMY_HASHES[$rounds];
+        }
+
+        if (isset(self::$dummyHashes[$rounds])) {
+            return self::$dummyHashes[$rounds];
+        }
+
+        $cacheKey = "auth:dummy_bcrypt_hash:v1:{$rounds}";
+
+        try {
+            $hash = Cache::rememberForever($cacheKey, static function () use ($rounds): string {
+                return Hash::make('rtb-dummy-timing-equalizer-secret-key', [
+                    'rounds' => $rounds,
+                ]);
+            });
+
+            if (is_string($hash) && str_starts_with($hash, sprintf('$2y$%02d$', $rounds))) {
+                return self::$dummyHashes[$rounds] = $hash;
+            }
+        } catch (Throwable) {
+            // Fallback ke in-process cache apabila store cache sementara tidak tersedia
+        }
+
+        return self::$dummyHashes[$rounds] = Hash::make('rtb-dummy-timing-equalizer-secret-key', [
             'rounds' => $rounds,
         ]);
     }

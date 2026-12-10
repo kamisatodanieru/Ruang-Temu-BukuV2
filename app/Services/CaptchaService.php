@@ -10,12 +10,15 @@ class CaptchaService
 
     public const CONTEXT_REGISTER = 'register';
 
+    public const CONTEXT_FORGOT_PASSWORD = 'forgot-password';
+
     /**
      * @var list<string>
      */
     public const ALLOWED_CONTEXTS = [
         self::CONTEXT_LOGIN,
         self::CONTEXT_REGISTER,
+        self::CONTEXT_FORGOT_PASSWORD,
     ];
 
     private const DEFAULT_TOKEN = 'default';

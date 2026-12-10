@@ -11,6 +11,8 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -130,7 +132,7 @@ class ReportController extends Controller
      */
     private function validatedFilters(Request $request): array
     {
-        $request->validate([
+        $validator = Validator::make($request->query(), [
             'search' => ['nullable', 'string', 'max:150'],
             'status' => ['nullable', 'string', 'max:30'],
             'start_date' => ['nullable', 'date'],
@@ -140,6 +142,10 @@ class ReportController extends Controller
             'end_date.date' => 'Format tanggal akhir tidak valid.',
             'end_date.after_or_equal' => 'Tanggal akhir harus sama dengan atau setelah tanggal mulai.',
         ]);
+
+        if ($validator->fails()) {
+            throw (new ValidationException($validator))->redirectTo(route('admin.reports.index'));
+        }
 
         return [
             'search' => $this->queryScalar($request, 'search', 150),

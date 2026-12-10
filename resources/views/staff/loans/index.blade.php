@@ -1,6 +1,6 @@
 <x-app-layout title="Peminjaman" header="Kelola Peminjaman">
     <div class="space-y-6">
-        <!-- Ringkasan Antrean -->
+        {{-- Ringkasan Antrean --}}
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div class="rtb-reveal rtb-stagger-1 rtb-card rtb-card-hover rounded-2xl p-5">
                 <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Menunggu Persetujuan</p>
@@ -16,7 +16,7 @@
             </div>
         </div>
 
-        <!-- Pencarian & Saring -->
+        {{-- Pencarian & Saring --}}
         <div class="rtb-card rounded-2xl p-5">
             <form method="GET" action="{{ route('staff.loans.index') }}" class="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div class="sm:col-span-2">
@@ -49,7 +49,7 @@
             </form>
         </div>
 
-        <!-- Tabel Transaksi -->
+        {{-- Tabel Transaksi --}}
         <div class="rtb-card rounded-2xl overflow-hidden">
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-slate-200 text-sm">

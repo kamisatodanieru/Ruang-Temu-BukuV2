@@ -9,7 +9,7 @@
 
         <div class="rtb-card rounded-2xl overflow-hidden">
             <div class="grid grid-cols-1 md:grid-cols-12 gap-8 p-6 sm:p-8">
-                <!-- Sampul Buku -->
+                {{-- Sampul Buku --}}
                 <div class="md:col-span-4">
                     <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200/80">
                         <div class="book-cover-frame aspect-[3/4] rounded-xl bg-slate-100 overflow-hidden flex items-center justify-center">
@@ -27,7 +27,7 @@
                     </div>
                 </div>
 
-                <!-- Informasi Buku -->
+                {{-- Informasi Buku --}}
                 <div class="md:col-span-8 flex flex-col justify-between space-y-6">
                     <div>
                         <div class="flex flex-wrap items-center gap-2">
@@ -82,7 +82,7 @@
                         </div>
                     </div>
 
-                    <!-- Tombol Aksi -->
+                    {{-- Tombol Aksi --}}
                     <div class="pt-5 border-t border-slate-200">
                         @guest
                             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50 p-5 rounded-xl border border-slate-200">

@@ -74,9 +74,9 @@ class LoanController extends Controller
         ]);
     }
 
-    public function show(Loan $loan, MidtransService $midtransService, FinePaymentService $finePaymentService): View
+    public function show(Request $request, Loan $loan, MidtransService $midtransService, FinePaymentService $finePaymentService): View
     {
-        Gate::authorize('view', $loan);
+        $this->authorizeOwnedResourceOrNotFound($request, 'view', $loan);
 
         // Sinkronisasi Midtrans (di luar DB lock) + rekonsiliasi denda kumulatif terpusat
         $finePaymentService->ensureFineForLoan($loan);
@@ -115,7 +115,7 @@ class LoanController extends Controller
 
     public function cancel(Request $request, Loan $loan, LoanService $loanService): RedirectResponse
     {
-        Gate::authorize('cancel', $loan);
+        $this->authorizeOwnedResourceOrNotFound($request, 'cancel', $loan);
 
         $loanService->cancelLoan($loan, $request->user(), $request);
 
@@ -126,12 +126,11 @@ class LoanController extends Controller
 
     public function requestReturn(Request $request, Loan $loan, LoanService $loanService): RedirectResponse
     {
-        Gate::authorize('requestReturn', $loan);
+        $this->authorizeOwnedResourceOrNotFound($request, 'requestReturn', $loan);
 
         $loanService->requestReturn($loan, $request->user(), $request);
 
-        return redirect()
-            ->back()
+        return $this->safeRedirectBack($request, route('member.loans.show', $loan))
             ->with('success', 'Pengajuan pengembalian berhasil dikirim. Silakan serahkan fisik buku ke meja petugas perpustakaan.');
     }
 }
