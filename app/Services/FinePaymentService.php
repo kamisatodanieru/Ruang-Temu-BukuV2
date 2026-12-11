@@ -500,15 +500,24 @@ class FinePaymentService
                 return null;
             }
 
+            $statusCode = is_scalar($payload['status_code'] ?? null) ? trim((string) $payload['status_code']) : '';
             $transactionStatus = is_scalar($payload['transaction_status'] ?? null) ? (string) $payload['transaction_status'] : '';
             $fraudStatus = is_scalar($payload['fraud_status'] ?? null) ? (string) $payload['fraud_status'] : '';
             $paymentType = is_scalar($payload['payment_type'] ?? null) ? (string) $payload['payment_type'] : $payment->payment_type;
             $transactionId = is_scalar($payload['transaction_id'] ?? null) ? (string) $payload['transaction_id'] : $payment->transaction_id;
 
-            $isSettled = ($transactionStatus === 'settlement')
-                || ($transactionStatus === 'capture' && $fraudStatus === 'accept');
-            $isReversed = in_array($transactionStatus, ['refund', 'partial_refund', 'chargeback'], true);
+            $isSuccessStatusCode = ($statusCode === '' || $statusCode === '200');
+            $isSettled = $isSuccessStatusCode && (
+                ($transactionStatus === 'settlement')
+                || ($transactionStatus === 'capture' && $fraudStatus === 'accept')
+            );
+            $isReversed = $isSuccessStatusCode && in_array($transactionStatus, ['refund', 'partial_refund', 'chargeback'], true);
             $isChallenge = ($transactionStatus === 'capture' && $fraudStatus === 'challenge');
+
+            // Refunded bersifat terminal: jangan pernah kembalikan ke Paid akibat replay webhook settlement
+            if ($payment->status === PaymentStatus::Refunded) {
+                return $payment;
+            }
 
             // Jaga immutability bukti transaksi yang sudah Paid terhadap out-of-order / replay webhook non-reversal
             if ($payment->status === PaymentStatus::Paid && ! $isReversed) {

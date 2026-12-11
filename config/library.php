@@ -48,6 +48,7 @@ return [
         'max_backups' => (int) env('BACKUP_MAX_FILES', 10),
         'archive_password' => env('BACKUP_ARCHIVE_PASSWORD'),
         'signing_key' => env('BACKUP_SIGNING_KEY', ''),
+        'allow_legacy_app_key_signing' => (bool) env('BACKUP_ALLOW_LEGACY_APP_KEY_SIGNING', false),
         'require_encryption' => (bool) env('BACKUP_REQUIRE_ENCRYPTION', env('APP_ENV') === 'production'),
         'schedule_disk' => env('BACKUP_SCHEDULE_DISK', 'local'),
         'schedule' => [

@@ -185,6 +185,7 @@ class UserController extends Controller
 
             if ($newStatus === UserStatus::Inactive) {
                 DB::table('sessions')->where('user_id', $lockedUser->id)->delete();
+                DB::table('password_reset_tokens')->where('email', mb_strtolower($lockedUser->email))->delete();
             }
 
             ActivityLogger::record(
@@ -273,6 +274,7 @@ class UserController extends Controller
                 }
 
                 DB::table('sessions')->where('user_id', $lockedUser->id)->delete();
+                DB::table('password_reset_tokens')->where('email', mb_strtolower($lockedUser->email))->delete();
             }
 
             $lockedUser->last_reviewed_at = now();

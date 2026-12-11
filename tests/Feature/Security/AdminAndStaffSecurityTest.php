@@ -496,6 +496,33 @@ class AdminAndStaffSecurityTest extends TestCase
         $this->assertStringContainsString('Belum Dibayar', $csv);
     }
 
+    public function test_user_deactivation_via_toggle_status_and_review_access_purges_password_reset_tokens(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $member = User::factory()->anggota()->create(['email' => 'deact.toggle@example.com']);
+        $petugas = User::factory()->petugas()->create(['email' => 'deact.review@example.com']);
+
+        DB::table('password_reset_tokens')->insert([
+            ['email' => $member->email, 'token' => 'token-toggle', 'created_at' => now()],
+            ['email' => $petugas->email, 'token' => 'token-review', 'created_at' => now()],
+        ]);
+
+        $this->actingAs($admin)
+            ->patch(route('admin.users.toggle-status', $member))
+            ->assertRedirect(route('admin.users.index'));
+        $this->assertSame(UserStatus::Inactive, $member->fresh()->status);
+        $this->assertDatabaseMissing('password_reset_tokens', ['email' => $member->email]);
+
+        $this->actingAs($admin)
+            ->post(route('admin.users.review', $petugas), [
+                'decision' => 'deactivated',
+                'note' => 'Nonaktif hasil tinjauan',
+            ])
+            ->assertRedirect(route('admin.users.index'));
+        $this->assertSame(UserStatus::Inactive, $petugas->fresh()->status);
+        $this->assertDatabaseMissing('password_reset_tokens', ['email' => $petugas->email]);
+    }
+
     private function createPngWithTextMetadata(string $comment): string
     {
         $width = 80;

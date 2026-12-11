@@ -742,4 +742,33 @@ class SecurityRegressionTest extends TestCase
         $bookRes->assertRedirect(route('admin.books.create'));
         $bookRes->assertSessionHasErrors('isbn');
     }
+
+    public function test_database_ssl_verify_trustedproxy_and_htaccess_hardening_defaults(): void
+    {
+        // 1. config/database.php default MYSQL_ATTR_SSL_VERIFY_SERVER_CERT harus true
+        $dbConfigRaw = (string) file_get_contents(config_path('database.php'));
+        $this->assertStringNotContainsString("env('MYSQL_ATTR_SSL_VERIFY_SERVER_CERT', false)", $dbConfigRaw);
+        $this->assertStringContainsString("env('MYSQL_ATTR_SSL_VERIFY_SERVER_CERT', true)", $dbConfigRaw);
+
+        // 2. config/trustedproxy.php menolak wildcard '*'
+        $tpRaw = (string) file_get_contents(config_path('trustedproxy.php'));
+        $this->assertStringContainsString("\$proxy !== '*'", $tpRaw);
+
+        // 3. .htaccess root, public/.htaccess, storage/app/public/.htaccess, dan direktori privat memiliki pelindung non-rewrite & nosniff
+        $rootHtaccess = (string) file_get_contents(base_path('.htaccess'));
+        $publicHtaccess = (string) file_get_contents(public_path('.htaccess'));
+        $uploadHtaccess = (string) file_get_contents(storage_path('app/public/.htaccess'));
+
+        $this->assertStringContainsString('<FilesMatch', $rootHtaccess);
+        $this->assertStringContainsString('Require all denied', $rootHtaccess);
+        $this->assertStringContainsString('<FilesMatch', $publicHtaccess);
+        $this->assertStringContainsString('X-Content-Type-Options "nosniff"', $publicHtaccess);
+        $this->assertStringContainsString('(?i)', $uploadHtaccess);
+        $this->assertStringContainsString('X-Content-Type-Options "nosniff"', $uploadHtaccess);
+
+        $this->assertFileExists(database_path('.htaccess'));
+        $this->assertFileExists(storage_path('app/private/.htaccess'));
+        $this->assertFileExists(storage_path('logs/.htaccess'));
+        $this->assertFileExists(storage_path('framework/.htaccess'));
+    }
 }

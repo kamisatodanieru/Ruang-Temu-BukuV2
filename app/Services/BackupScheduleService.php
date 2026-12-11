@@ -117,12 +117,16 @@ class BackupScheduleService
             $expectedSignature = $this->signPayload($payloadWithoutSignature);
             $valid = $providedSignature !== '' && hash_equals($expectedSignature, $providedSignature);
 
-            // Kompatibilitas file jadwal lama yang ditandatangani APP_KEY sebelum BACKUP_SIGNING_KEY dikonfigurasi
+            // Kompatibilitas file jadwal lama hanya aktif jika diizinkan eksplisit di konfigurasi server
             if (! $valid
+                && (bool) config('library.backup.allow_legacy_app_key_signing', false)
                 && ! array_key_exists('signing_key_scope', $payloadWithoutSignature)
                 && app(BackupService::class)->isDedicatedSigningKeyConfigured()) {
-                $legacySig = $this->signPayload($payloadWithoutSignature, (string) config('app.key', 'ruang-temu-buku-schedule-key'));
-                $valid = $providedSignature !== '' && hash_equals($legacySig, $providedSignature);
+                $legacyKey = trim((string) (config('app.key') ?? ''));
+                if ($legacyKey !== '') {
+                    $legacySig = $this->signPayload($payloadWithoutSignature, $legacyKey);
+                    $valid = $providedSignature !== '' && hash_equals($legacySig, $providedSignature);
+                }
             }
 
             if (! $valid) {

@@ -655,6 +655,7 @@ Test otomatis bukan bukti bahwa sistem bebas kerentanan.
 5. **Milestone 5 — Laporan & Audit:** audit log, laporan filter, print view, CSV aman.
 6. **Milestone 6 — Security Review:** regression test, route/middleware/policy review, mass assignment, upload, query, privilege DB, backup/restore, dokumentasi.
 7. **Milestone 7 — Email Verification, Admin Invitation, Password OTP & Pending Email Change:** verifikasi email dua tahap (A2 + batal daftar), undangan admin out-of-band (2C), OTP lupa password 6 digit (3A), perubahan email tertunda & notifikasi keamanan (5A), anti-enumerasi endpoint publik, serta konfigurasi attack-defense (Gmail SMTP + Wi-Fi/Cloudflare Tunnel).
+   - **Backlog Keamanan Ditunda dari Audit `run-5` (Point 6 — `login-unicode-ignorable-codepoints-bypass-rate-limit-and-lockout`):** Saat fitur email Milestone 7 diimplementasikan, wajib menyelaraskan kanonikalisasi email (menolak atau menormalisasi karakter Unicode non-spacing/ignorable `[\p{C}\p{Mn}]` seperti `U+034F` dan `U+FE00..U+FE0F` atau memakai validasi email ASCII ketat) di `LoginRequest::rules()`, `authenticate()`, `throttleKey()`, `globalEmailThrottleKey()`, dan `knownIpCacheKey()` agar pembagian bucket rate-limiter tidak terjadi di bawah kolasi MySQL `utf8mb4_unicode_ci`.
 
 ## 14. Di Luar MVP
 

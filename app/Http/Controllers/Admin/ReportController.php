@@ -77,7 +77,7 @@ class ReportController extends Controller
                 'Disetujui Oleh',
                 'Dikonfirmasi Kembali Oleh',
                 'Catatan / Alasan Penolakan',
-            ]);
+            ], ',', '"', '');
 
             $exportedCount = 0;
 
@@ -113,7 +113,7 @@ class ReportController extends Controller
                             $loan->rejection_reason ?? '-',
                         ]);
 
-                        fputcsv($handle, $row);
+                        fputcsv($handle, $row, ',', '"', '');
                         $exportedCount++;
                     }
 

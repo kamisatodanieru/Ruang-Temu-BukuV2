@@ -86,15 +86,30 @@ class PaymentController extends Controller
                 return response()->json(['message' => 'Invalid signature key'], 403);
             }
 
+            $effectivePayload = $payload;
+            if ((bool) config('midtrans.verify_webhook_via_api', true)) {
+                $authoritativeStatus = (array) $this->midtransService->getTransactionStatus($orderId);
+                if (trim((string) ($authoritativeStatus['order_id'] ?? '')) !== $orderId) {
+                    Log::warning('Midtrans Webhook: Order ID tidak cocok dengan respons API Midtrans', [
+                        'order_id' => $this->sanitizeLogScalar($orderId),
+                        'ip' => $request->ip(),
+                    ]);
+
+                    return response()->json(['message' => 'Invalid transaction status response'], 400);
+                }
+
+                $effectivePayload = $authoritativeStatus;
+            }
+
             Log::info('Midtrans Webhook received', [
                 'order_id' => $this->sanitizeLogScalar($orderId),
-                'transaction_status' => $this->sanitizeLogScalar($payload['transaction_status'] ?? null, 50),
-                'fraud_status' => $this->sanitizeLogScalar($payload['fraud_status'] ?? null, 50),
-                'payment_type' => $this->sanitizeLogScalar($payload['payment_type'] ?? null, 50),
+                'transaction_status' => $this->sanitizeLogScalar($effectivePayload['transaction_status'] ?? null, 50),
+                'fraud_status' => $this->sanitizeLogScalar($effectivePayload['fraud_status'] ?? null, 50),
+                'payment_type' => $this->sanitizeLogScalar($effectivePayload['payment_type'] ?? null, 50),
             ]);
 
             // Perbarui status pembayaran & tagihan denda di database
-            $this->finePaymentService->handleWebhookNotification($payload);
+            $this->finePaymentService->handleWebhookNotification($effectivePayload);
 
             return response()->json(['message' => 'Notification handled successfully']);
         } catch (Exception $e) {

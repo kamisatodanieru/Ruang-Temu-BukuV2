@@ -35,7 +35,7 @@ class ProfileController extends Controller
 
         $oldEmail = $user->email;
         $emailChanged = mb_strtolower($validated['email']) !== mb_strtolower($oldEmail);
-        $passwordChanged = ! empty($validated['password']);
+        $passwordChanged = isset($validated['password']) && is_string($validated['password']) && trim($validated['password']) !== '';
 
         $user->name = $validated['name'];
         $user->email = $validated['email'];

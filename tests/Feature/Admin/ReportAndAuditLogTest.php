@@ -240,4 +240,34 @@ class ReportAndAuditLogTest extends TestCase
         $this->assertCount(2, $zipFiles);
         Storage::disk('audit_archive')->assertExists($zipFiles[0].'.sha256');
     }
+
+    public function test_csv_export_prevents_backslash_quote_breakout_formula_injection(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $member = User::factory()->anggota()->create([
+            'name' => 'Budi\\",=SUM(1,1),\\"',
+        ]);
+        Loan::factory()->create([
+            'member_id' => $member->id,
+            'status' => LoanStatus::Rejected,
+            'rejected_by' => $admin->id,
+            'rejected_at' => now(),
+            'rejection_reason' => 'Ditolak\\",+cmd|\' /C calc\'!A0,\\"',
+        ]);
+
+        $response = $this->actingAs($admin)->get(route('admin.reports.export'));
+        $response->assertOk();
+
+        $csv = $response->streamedContent();
+        $lines = array_values(array_filter(
+            preg_split("/\r\n|\n|\r/", trim($csv)) ?: [],
+            static fn (string $line): bool => $line !== ''
+        ));
+
+        $this->assertCount(2, $lines);
+        $parsedRow = str_getcsv($lines[1], ',', '"', '');
+        $this->assertCount(16, $parsedRow);
+        $this->assertSame('Budi\\",=SUM(1,1),\\"', $parsedRow[1]);
+        $this->assertSame('Ditolak\\",+cmd|\' /C calc\'!A0,\\"', $parsedRow[15]);
+    }
 }

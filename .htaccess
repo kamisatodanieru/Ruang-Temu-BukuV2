@@ -1,6 +1,11 @@
 # Matikan directory listing agar isi folder proyek tidak terekspos
 Options -Indexes
 
+# Pelindung cadangan tanpa mod_rewrite untuk file sensitif & artefak proyek
+<FilesMatch "(?i)^(\..*|AGENT\.md|PRD(-v2)?\.md|README\.md|composer\.(json|lock)|package(-lock)?\.json|phpunit\.xml|vite\.config\.js|artisan|.*\.(docx|pdf|sql|zip|log|bak))$">
+    Require all denied
+</FilesMatch>
+
 <IfModule mod_headers.c>
     Header always unset X-Powered-By
     Header unset X-Powered-By

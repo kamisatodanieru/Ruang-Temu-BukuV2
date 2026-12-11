@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Services\CaptchaService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -10,6 +11,7 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Support\Timebox;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Validator as ValidationValidator;
 
@@ -72,8 +74,14 @@ class PasswordResetLinkController extends Controller
         }
 
         $email = Str::lower(trim((string) $request->input('email')));
+        $timeboxMicroseconds = max(0, (int) config('auth.timing_equalization_ms', 500)) * 1000;
 
-        Password::sendResetLink(['email' => $email]);
+        (new Timebox)->call(static function () use ($email): void {
+            $user = User::query()->where('email', $email)->first();
+            if ($user !== null && $user->isActive()) {
+                Password::sendResetLink(['email' => $email]);
+            }
+        }, $timeboxMicroseconds);
 
         return redirect()
             ->route('password.request')

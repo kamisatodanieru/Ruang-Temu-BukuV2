@@ -8,6 +8,7 @@ use App\Services\ActivityLogger;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
@@ -15,13 +16,16 @@ use Illuminate\Support\Str;
 use Illuminate\Support\Timebox;
 use Illuminate\Validation\Rules;
 use Illuminate\Validation\ValidationException;
-use Illuminate\View\View;
 
 class NewPasswordController extends Controller
 {
-    public function create(Request $request): View
+    public function create(Request $request): Response
     {
-        return view('auth.reset-password', ['request' => $request]);
+        return response()
+            ->view('auth.reset-password', ['request' => $request])
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+            ->header('Pragma', 'no-cache')
+            ->header('Expires', '0');
     }
 
     /**
@@ -55,6 +59,11 @@ class NewPasswordController extends Controller
         $timeboxMicroseconds = max(0, (int) config('auth.timing_equalization_ms', 500)) * 1000;
 
         $status = (new Timebox)->call(function (Timebox $timebox) use ($credentials, $request): string {
+            $targetUser = User::query()->where('email', $credentials['email'])->first();
+            if ($targetUser === null || ! $targetUser->isActive()) {
+                return (string) Password::INVALID_USER;
+            }
+
             $result = Password::reset(
                 $credentials,
                 function (User $user) use ($request): void {

@@ -400,7 +400,9 @@ class BackupManagementTest extends TestCase
         $forgedRes->assertRedirect(route('admin.backups.index'));
         $forgedRes->assertSessionHas('error');
         $forgedRes->assertSessionHas('verification_report', function (array $report): bool {
-            return $report['valid'] === false && $report['signature_valid'] === false;
+            return $report['valid'] === false
+                && $report['signature_valid'] === false
+                && $report['checked_files'] === 0;
         });
 
         // 4. Sisipkan berkas asing (injected.txt) ke dalam arsip asli -> DITOLAK
@@ -758,5 +760,106 @@ class BackupManagementTest extends TestCase
         $errorFlash = (string) $failRes->getSession()->get('error');
         $this->assertStringNotContainsString('SQLSTATE', $errorFlash);
         $this->assertStringNotContainsString('secret.sql', $errorFlash);
+    }
+
+    public function test_verify_archive_rejects_legacy_app_key_downgrade_missing_encryption_and_duplicate_zip_entries(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $service = app(BackupService::class);
+
+        config([
+            'library.backup.archive_password' => 'StrongArchiveSecret123!',
+            'library.backup.signing_key' => 'dedicated-backup-key-001',
+            'library.backup.allow_legacy_app_key_signing' => false,
+            'library.backup.require_encryption' => true,
+        ]);
+
+        // 1. Arsip v2 tanpa signing_key_scope yang ditandatangani APP_KEY wajib ditolak, dan plaintext/unencrypted wajib ditolak saat require_encryption=true
+        $sqlContent = "-- Ruang Temu Buku SQL Dump\nSELECT 1;\n-- Akhir dump SQL\n";
+        $manifestNoScope = [
+            'app_name' => 'Ruang Temu Buku',
+            'backup_version' => '2.0',
+            'backup_type' => 'db',
+            'encrypted' => false,
+            'encryption_algorithm' => 'none',
+            'files_checksum' => ['database.sql' => hash('sha256', $sqlContent)],
+        ];
+        $sorted = $manifestNoScope;
+        ksort($sorted);
+        $manifestNoScope['manifest_signature'] = hash_hmac(
+            'sha256',
+            (string) json_encode($sorted, JSON_UNESCAPED_SLASHES),
+            (string) config('app.key')
+        );
+
+        $downgradeZip = tempnam(sys_get_temp_dir(), 'rtb_downgrade_');
+        $zip = new ZipArchive;
+        $zip->open($downgradeZip, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+        $zip->addFromString('manifest.json', (string) json_encode($manifestNoScope));
+        $zip->addFromString('database.sql', $sqlContent);
+        $zip->close();
+
+        $downgradeReport = $service->verifyArchivePath($downgradeZip);
+        @unlink($downgradeZip);
+        $this->assertFalse($downgradeReport['valid']);
+
+        // Saat require_encryption=false pun, downgrade APP_KEY tetap ditolak bila allow_legacy_app_key_signing=false
+        config(['library.backup.require_encryption' => false]);
+        $downgradeZip2 = tempnam(sys_get_temp_dir(), 'rtb_downgrade2_');
+        $zip2 = new ZipArchive;
+        $zip2->open($downgradeZip2, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+        $zip2->addFromString('manifest.json', (string) json_encode($manifestNoScope));
+        $zip2->addFromString('database.sql', $sqlContent);
+        $zip2->close();
+        $downgradeReport2 = $service->verifyArchivePath($downgradeZip2);
+        @unlink($downgradeZip2);
+        $this->assertFalse($downgradeReport2['valid']);
+        $this->assertFalse($downgradeReport2['signature_valid']);
+
+        // 2. Schedule tanpa signing_key_scope yang ditandatangani APP_KEY juga ditolak saat allow_legacy_app_key_signing=false
+        $scheduleService = app(BackupScheduleService::class);
+        $fakeSchedule = $scheduleService->defaultSchedule();
+        ksort($fakeSchedule);
+        $fakeSchedule['signature'] = hash_hmac(
+            'sha256',
+            (string) json_encode($fakeSchedule, JSON_UNESCAPED_SLASHES),
+            (string) config('app.key')
+        );
+        Storage::disk('local')->put('backup_schedule.json', (string) json_encode($fakeSchedule));
+        $loadedSchedule = $scheduleService->getSchedule();
+        $this->assertNull($loadedSchedule['updated_at']);
+
+        // 3. Arsip dengan entri ZIP duplikat wajib ditolak oleh verifyArchivePath()
+        Storage::disk('public')->put('covers/dup-cover.jpg', 'valid-cover-bytes');
+        $created = $service->createBackup('full', $admin);
+        $storedPath = Storage::disk('local')->path('backups/'.$created['filename']);
+
+        $dupZip = new ZipArchive;
+        $this->assertTrue($dupZip->open($storedPath));
+        $dupZip->setPassword('StrongArchiveSecret123!');
+        $dupZip->addFromString('covers/dup-cov02.jpg', 'malicious-duplicate-cover-bytes');
+        $dupZip->setEncryptionIndex($dupZip->numFiles - 1, ZipArchive::EM_AES_256);
+        $dupZip->close();
+
+        // Ubah nama entri kedua langsung di header ZIP menjadi sama persis (20 byte -> 20 byte) untuk mensimulasikan entri duplikat
+        $rawZip = (string) file_get_contents($storedPath);
+        file_put_contents($storedPath, str_replace('covers/dup-cov02.jpg', 'covers/dup-cover.jpg', $rawZip));
+
+        $dupReport = $service->verifyArchivePath($storedPath, $created['filename']);
+        $this->assertFalse($dupReport['valid']);
+        $this->assertStringContainsString('duplikat', strtolower(implode(' ', $dupReport['errors'])));
+
+        // 4. signingKey() fail-closed bila BACKUP_SIGNING_KEY dan APP_KEY sama-sama kosong
+        $origAppKey = config('app.key');
+        config([
+            'library.backup.signing_key' => '',
+            'app.key' => null,
+        ]);
+        try {
+            $this->expectException(\RuntimeException::class);
+            $service->signingKey();
+        } finally {
+            config(['app.key' => $origAppKey]);
+        }
     }
 }

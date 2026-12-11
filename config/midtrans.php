@@ -20,4 +20,5 @@ return [
         static fn (string $channel): string => trim($channel),
         explode(',', (string) env('MIDTRANS_ENABLED_PAYMENTS', 'other_qris'))
     ))),
+    'verify_webhook_via_api' => (bool) env('MIDTRANS_VERIFY_WEBHOOK_VIA_API', true),
 ];

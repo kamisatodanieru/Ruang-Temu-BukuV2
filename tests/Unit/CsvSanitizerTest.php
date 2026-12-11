@@ -14,6 +14,7 @@ class CsvSanitizerTest extends TestCase
         $this->assertSame("'-2+3", CsvSanitizer::sanitize('-2+3'));
         $this->assertSame("'@SUM(1+1)", CsvSanitizer::sanitize('@SUM(1+1)'));
         $this->assertSame("' =HYPERLINK(\"http://evil.example\")", CsvSanitizer::sanitize(' =HYPERLINK("http://evil.example")'));
+        $this->assertSame("'\n=SUM(1,1)", CsvSanitizer::sanitize("\n=SUM(1,1)"));
     }
 
     public function test_it_preserves_safe_values(): void

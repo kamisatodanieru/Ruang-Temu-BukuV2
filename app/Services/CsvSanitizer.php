@@ -9,7 +9,7 @@ class CsvSanitizer
      *
      * @var list<string>
      */
-    private const FORMULA_TRIGGERS = ['=', '+', '-', '@', "\t", "\r"];
+    private const FORMULA_TRIGGERS = ['=', '+', '-', '@', "\t", "\r", "\n"];
 
     /**
      * Netralisasi nilai string agar aman saat dibuka di Excel / LibreOffice / Google Sheets.

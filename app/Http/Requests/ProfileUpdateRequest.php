@@ -7,6 +7,7 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\Validator;
 
 class ProfileUpdateRequest extends FormRequest
 {
@@ -24,6 +25,8 @@ class ProfileUpdateRequest extends FormRequest
         $isChangingEmail = $user !== null
             && $this->filled('email')
             && mb_strtolower(trim((string) $this->input('email'))) !== mb_strtolower($user->email);
+        $rawPassword = $this->input('password');
+        $hasPasswordInput = $rawPassword !== null && $rawPassword !== '';
 
         // Hanya cek keunikan email setelah current_password benar agar /profile tidak menjadi oracle enumerasi email
         $canCheckEmailUniqueness = $isChangingEmail
@@ -46,11 +49,32 @@ class ProfileUpdateRequest extends FormRequest
             'name' => ['required', 'string', 'max:150'],
             'email' => $emailRules,
             'current_password' => [
-                $isChangingEmail ? 'required' : 'nullable',
-                'required_with:password',
+                Rule::requiredIf(fn (): bool => $isChangingEmail || $hasPasswordInput),
+                'nullable',
                 'current_password',
             ],
             'password' => ['nullable', 'string', 'confirmed', 'min:15', 'max:64', Password::min(15)->max(64)],
+        ];
+    }
+
+    /**
+     * Tolak password hanya-spasi yang dilewati Validator::presentOrRuleIsImplicit().
+     *
+     * @return array<int, callable(Validator): void>
+     */
+    public function after(): array
+    {
+        return [
+            function (Validator $validator): void {
+                $rawPassword = $this->input('password');
+                if (is_string($rawPassword) && $rawPassword !== '' && trim($rawPassword) === '') {
+                    $validator->errors()->add('password', 'Kata sandi baru tidak boleh hanya berisi spasi.');
+
+                    if (! $this->filled('current_password') && ! $validator->errors()->has('current_password')) {
+                        $validator->errors()->add('current_password', 'Kata sandi saat ini wajib diisi untuk mengganti kata sandi.');
+                    }
+                }
+            },
         ];
     }
 

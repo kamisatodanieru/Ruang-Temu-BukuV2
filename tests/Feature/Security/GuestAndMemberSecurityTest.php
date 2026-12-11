@@ -4,6 +4,7 @@ namespace Tests\Feature\Security;
 
 use App\Enums\FineStatus;
 use App\Enums\PaymentStatus;
+use App\Enums\UserStatus;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Models\Book;
 use App\Models\Fine;
@@ -17,7 +18,9 @@ use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Password;
 use Midtrans\Config;
 use Mockery\MockInterface;
 use Tests\TestCase;
@@ -258,6 +261,44 @@ class GuestAndMemberSecurityTest extends TestCase
         $elapsedResetMs = (microtime(true) - $t2) * 1000;
 
         $this->assertGreaterThanOrEqual(100, $elapsedResetMs);
+
+        // 3. Permintaan tautan lupa kata sandi: email terdaftar maupun tidak terdaftar ditahan Timebox
+        $t3 = microtime(true);
+        $this->post(route('password.email'), [
+            'email' => 'tidak.terdaftar@example.com',
+        ])->assertRedirect(route('password.request'));
+        $elapsedForgotUnknownMs = (microtime(true) - $t3) * 1000;
+
+        $t4 = microtime(true);
+        $this->post(route('password.email'), [
+            'email' => $user->email,
+        ])->assertRedirect(route('password.request'));
+        $elapsedForgotKnownMs = (microtime(true) - $t4) * 1000;
+
+        $this->assertGreaterThanOrEqual(100, $elapsedForgotUnknownMs);
+        $this->assertGreaterThanOrEqual(100, $elapsedForgotKnownMs);
+    }
+
+    public function test_trusted_proxy_ignores_x_forwarded_prefix_and_reset_password_page_sets_no_store(): void
+    {
+        config(['trustedproxy.proxies' => ['127.0.0.1', '::1']]);
+
+        // Header X-Forwarded-Prefix dari proxy tidak boleh memengaruhi URL atau tag aset Vite yang dihasilkan
+        $catalogRes = $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1'])
+            ->withHeaders(['X-Forwarded-Prefix' => '/injected-prefix'])
+            ->get(route('catalog.index'));
+
+        $catalogRes->assertOk();
+        $catalogRes->assertDontSee('/injected-prefix', false);
+
+        // Halaman form reset password dengan token di URL wajib menerapkan header anti-cache
+        $resetFormRes = $this->get(route('password.reset', ['token' => 'sample-secret-token']));
+        $resetFormRes->assertOk();
+        $cacheControl = (string) $resetFormRes->headers->get('Cache-Control');
+        $this->assertStringContainsString('no-store', $cacheControl);
+        $this->assertStringContainsString('no-cache', $cacheControl);
+        $resetFormRes->assertHeader('Pragma', 'no-cache');
+        $resetFormRes->assertHeader('Expires', '0');
     }
 
     public function test_payment_initiation_respects_atomic_lock(): void
@@ -575,5 +616,187 @@ class GuestAndMemberSecurityTest extends TestCase
         $loansRes->assertOk();
         $loansRes->assertDontSee('onsubmit=', false);
         $loansRes->assertSee('data-confirm="Apakah Anda ingin mengajukan pengembalian untuk buku', false);
+    }
+
+    public function test_midtrans_webhook_validates_status_code_and_blocks_refunded_resettlement(): void
+    {
+        $member = User::factory()->anggota()->create();
+        $loan = Loan::factory()->returned()->create(['member_id' => $member->id]);
+        $fine = Fine::query()->create([
+            'loan_id' => $loan->id,
+            'member_id' => $member->id,
+            'overdue_days' => 4,
+            'fine_per_day' => 1000,
+            'total_amount' => 4000,
+        ]);
+        $payment = Payment::query()->create([
+            'order_id' => 'FINE-WH-SEC-01',
+            'fine_id' => $fine->id,
+            'user_id' => $member->id,
+            'gross_amount' => 4000,
+            'snap_token' => 'snap-wh-sec-1',
+        ]);
+
+        $serverKey = 'SB-Mid-server-test-key-12345';
+
+        // 1. status_code non-200 ('201') dengan transaction_status='settlement' tidak boleh melunasi
+        $sig201 = hash('sha512', 'FINE-WH-SEC-01'.'201'.'4000.00'.$serverKey);
+        $this->postJson(route('midtrans.notification'), [
+            'order_id' => 'FINE-WH-SEC-01',
+            'status_code' => '201',
+            'gross_amount' => '4000.00',
+            'signature_key' => $sig201,
+            'transaction_status' => 'settlement',
+            'fraud_status' => 'accept',
+            'payment_type' => 'qris',
+            'transaction_id' => 'TRX-FORGED-201',
+        ])->assertOk();
+
+        $this->assertSame(PaymentStatus::Pending, $payment->fresh()->status);
+        $this->assertSame(FineStatus::Unpaid, $fine->fresh()->status);
+
+        // 2. Setelah Paid -> Refunded, replay settlement tidak boleh mengembalikan Payment/Fine ke Paid
+        $sig200 = hash('sha512', 'FINE-WH-SEC-01'.'200'.'4000.00'.$serverKey);
+        $this->postJson(route('midtrans.notification'), [
+            'order_id' => 'FINE-WH-SEC-01',
+            'status_code' => '200',
+            'gross_amount' => '4000.00',
+            'signature_key' => $sig200,
+            'transaction_status' => 'settlement',
+            'fraud_status' => 'accept',
+            'payment_type' => 'qris',
+            'transaction_id' => 'TRX-REAL-SETTLED',
+        ])->assertOk();
+        $this->assertSame(PaymentStatus::Paid, $payment->fresh()->status);
+
+        $this->postJson(route('midtrans.notification'), [
+            'order_id' => 'FINE-WH-SEC-01',
+            'status_code' => '200',
+            'gross_amount' => '4000.00',
+            'signature_key' => $sig200,
+            'transaction_status' => 'refund',
+            'payment_type' => 'qris',
+            'transaction_id' => 'TRX-REAL-SETTLED',
+        ])->assertOk();
+        $this->assertSame(PaymentStatus::Refunded, $payment->fresh()->status);
+        $this->assertSame(FineStatus::Unpaid, $fine->fresh()->status);
+
+        // Replay settlement pada status Refunded wajib ditahan
+        $this->postJson(route('midtrans.notification'), [
+            'order_id' => 'FINE-WH-SEC-01',
+            'status_code' => '200',
+            'gross_amount' => '4000.00',
+            'signature_key' => $sig200,
+            'transaction_status' => 'settlement',
+            'fraud_status' => 'accept',
+            'payment_type' => 'qris',
+            'transaction_id' => 'TRX-REAL-SETTLED',
+        ])->assertOk();
+        $this->assertSame(PaymentStatus::Refunded, $payment->fresh()->status);
+        $this->assertSame(FineStatus::Unpaid, $fine->fresh()->status);
+        $this->assertSame(0, $fine->fresh()->paid_amount);
+    }
+
+    public function test_midtrans_webhook_queries_authoritative_api_when_enabled(): void
+    {
+        $member = User::factory()->anggota()->create();
+        $loan = Loan::factory()->returned()->create(['member_id' => $member->id]);
+        $fine = Fine::query()->create([
+            'loan_id' => $loan->id,
+            'member_id' => $member->id,
+            'overdue_days' => 4,
+            'fine_per_day' => 1000,
+            'total_amount' => 4000,
+        ]);
+        $payment = Payment::query()->create([
+            'order_id' => 'FINE-WH-API-01',
+            'fine_id' => $fine->id,
+            'user_id' => $member->id,
+            'gross_amount' => 4000,
+            'snap_token' => 'snap-wh-api-1',
+        ]);
+
+        config(['midtrans.verify_webhook_via_api' => true]);
+        $this->partialMock(MidtransService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('getTransactionStatus')
+                ->once()
+                ->with('FINE-WH-API-01')
+                ->andReturn((object) [
+                    'order_id' => 'FINE-WH-API-01',
+                    'status_code' => '201',
+                    'gross_amount' => '4000.00',
+                    'transaction_status' => 'pending',
+                    'payment_type' => 'qris',
+                    'transaction_id' => 'TRX-AUTH-PENDING',
+                ]);
+        });
+
+        $serverKey = 'SB-Mid-server-test-key-12345';
+        $sig200 = hash('sha512', 'FINE-WH-API-01'.'200'.'4000.00'.$serverKey);
+
+        $this->postJson(route('midtrans.notification'), [
+            'order_id' => 'FINE-WH-API-01',
+            'status_code' => '200',
+            'gross_amount' => '4000.00',
+            'signature_key' => $sig200,
+            'transaction_status' => 'settlement',
+            'fraud_status' => 'accept',
+        ])->assertOk();
+
+        $this->assertSame(PaymentStatus::Pending, $payment->fresh()->status);
+        $this->assertSame(FineStatus::Unpaid, $fine->fresh()->status);
+    }
+
+    public function test_profile_update_rejects_whitespace_only_password_without_current_password(): void
+    {
+        $member = User::factory()->anggota()->create([
+            'password' => 'OriginalPassphrase123!',
+        ]);
+
+        $response = $this->actingAs($member)
+            ->from(route('profile.edit'))
+            ->put(route('profile.update'), [
+                'name' => $member->name,
+                'email' => $member->email,
+                'password' => '   ',
+            ]);
+
+        $response->assertRedirect(route('profile.edit'));
+        $response->assertSessionHasErrors(['password', 'current_password']);
+        $this->assertTrue(Hash::check('OriginalPassphrase123!', $member->fresh()->password));
+        $this->assertFalse(Hash::check('   ', $member->fresh()->password));
+    }
+
+    public function test_inactive_user_cannot_create_or_redeem_password_reset_token(): void
+    {
+        Notification::fake();
+
+        $inactive = User::factory()->anggota()->create([
+            'email' => 'inactive.reset@example.com',
+            'password' => 'InitialInactivePass123!',
+            'status' => UserStatus::Inactive,
+        ]);
+
+        // 1. /forgot-password tetap merespons generik, tapi tidak menerbitkan token atau email
+        $this->from(route('password.request'))
+            ->post(route('password.email'), ['email' => $inactive->email])
+            ->assertRedirect(route('password.request'))
+            ->assertSessionHas('status');
+
+        Notification::assertNothingSent();
+        $this->assertDatabaseMissing('password_reset_tokens', ['email' => $inactive->email]);
+
+        // 2. Token lama yang sudah ada tetap gagal ditebus selama status akun Inactive
+        $token = Password::createToken($inactive);
+        $this->from(route('password.reset', $token))
+            ->post(route('password.store'), [
+                'token' => $token,
+                'email' => $inactive->email,
+                'password' => 'AttemptedResetPass123!',
+                'password_confirmation' => 'AttemptedResetPass123!',
+            ])
+            ->assertSessionHasErrors('email');
+
+        $this->assertTrue(Hash::check('InitialInactivePass123!', $inactive->fresh()->password));
     }
 }

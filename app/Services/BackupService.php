@@ -541,6 +541,25 @@ class BackupService
             $manifestEncrypted = is_array($manifestStat)
                 && (($manifestStat['encryption_method'] ?? 0) === ZipArchive::EM_AES_256);
 
+            $requireEncryption = (bool) config('library.backup.require_encryption', app()->environment('production'));
+            if ($requireEncryption && ! $manifestEncrypted) {
+                $errors[] = 'Kebijakan keamanan mewajibkan arsip backup dan manifest.json terenkripsi AES-256.';
+
+                return $this->buildVerificationReport(
+                    valid: false,
+                    filename: $filename,
+                    archiveSha256: $archiveSha256,
+                    expectedSha256: $normalizedExpected,
+                    sha256Matched: $sha256Matched,
+                    signatureValid: false,
+                    checkedFiles: 0,
+                    encrypted: $manifestEncrypted,
+                    encryptionAlgorithm: $manifestEncrypted ? 'AES-256' : 'none',
+                    errors: $errors,
+                    manifest: null,
+                );
+            }
+
             if ($manifestEncrypted) {
                 $isEncrypted = true;
                 $encryptionAlgorithm = 'AES-256';
@@ -606,27 +625,55 @@ class BackupService
             }
 
             $manifest = $decoded;
-            $isEncrypted = (bool) ($manifest['encrypted'] ?? $manifestEncrypted);
+            $isEncrypted = $manifestEncrypted || (bool) ($manifest['encrypted'] ?? false);
             $encryptionAlgorithm = (string) ($manifest['encryption_algorithm'] ?? ($isEncrypted ? 'AES-256' : 'none'));
+
+            if ($isEncrypted && ! $manifestEncrypted) {
+                $errors[] = 'Berkas manifest.json pada arsip terenkripsi wajib menggunakan enkripsi AES-256.';
+            }
 
             // Lapis 3a: Verifikasi tanda tangan keaslian manifest (HMAC-SHA256)
             $providedSignature = (string) ($manifest['manifest_signature'] ?? '');
             $manifestForVerify = $manifest;
             unset($manifestForVerify['manifest_signature']);
-            $expectedSignature = $this->signManifest($manifestForVerify, $this->signingKey());
 
-            $signatureValid = $providedSignature !== '' && hash_equals($expectedSignature, $providedSignature);
+            $signatureValid = false;
+            try {
+                $expectedSignature = $this->signManifest($manifestForVerify, $this->signingKey());
+                $signatureValid = $providedSignature !== '' && hash_equals($expectedSignature, $providedSignature);
+            } catch (RuntimeException) {
+                $signatureValid = false;
+            }
 
-            // Kompatibilitas mundur hanya untuk arsip v1.0 (tanpa field signing_key_scope) bila BACKUP_SIGNING_KEY baru ditambahkan
+            // Kompatibilitas mundur hanya aktif jika diizinkan eksplisit oleh konfigurasi server untuk arsip v1.0
             if (! $signatureValid
+                && (bool) config('library.backup.allow_legacy_app_key_signing', false)
                 && ! array_key_exists('signing_key_scope', $manifest)
+                && ($manifest['backup_version'] ?? null) === '1.0'
                 && $this->isDedicatedSigningKeyConfigured()) {
-                $legacySignature = $this->signManifest($manifestForVerify, (string) config('app.key', 'ruang-temu-buku-backup-key'));
-                $signatureValid = $providedSignature !== '' && hash_equals($legacySignature, $providedSignature);
+                $legacyKey = trim((string) (config('app.key') ?? ''));
+                if ($legacyKey !== '') {
+                    $legacySignature = $this->signManifest($manifestForVerify, $legacyKey);
+                    $signatureValid = $providedSignature !== '' && hash_equals($legacySignature, $providedSignature);
+                }
             }
 
             if (! $signatureValid) {
                 $errors[] = 'Tanda tangan keaslian arsip (HMAC-SHA256) tidak valid atau telah diubah.';
+
+                return $this->buildVerificationReport(
+                    valid: false,
+                    filename: $filename,
+                    archiveSha256: $archiveSha256,
+                    expectedSha256: $normalizedExpected,
+                    sha256Matched: $sha256Matched,
+                    signatureValid: false,
+                    checkedFiles: 0,
+                    encrypted: $isEncrypted,
+                    encryptionAlgorithm: $encryptionAlgorithm,
+                    errors: $errors,
+                    manifest: $manifest,
+                );
             }
 
             // Konfigurasi kunci dekripsi bila arsip terenkripsi
@@ -644,11 +691,41 @@ class BackupService
                 }
             }
 
-            // Lapis 3b: Verifikasi keutuhan SHA-256 tiap berkas di dalam arsip
+            // Lapis 3b & 3c: Verifikasi entri ZIP (tolak duplikat, berkas asing, & mismatch SHA-256/enkripsi)
             $checksums = $manifest['files_checksum'] ?? [];
             if (! is_array($checksums) || $checksums === [] || ! isset($checksums['database.sql'])) {
                 $errors[] = 'Daftar pemeriksaan berkas pada arsip tidak lengkap.';
             } else {
+                // Pastikan tidak ada entri duplikat atau berkas asing yang disisipkan ke dalam arsip ZIP
+                $seenEntries = [];
+                for ($i = 0; $i < $zip->numFiles; $i++) {
+                    $stat = $zip->statIndex($i);
+                    $entry = is_array($stat) ? (string) ($stat['name'] ?? '') : '';
+                    if ($entry === '') {
+                        $errors[] = 'Ditemukan entri ZIP tanpa nama yang valid.';
+
+                        continue;
+                    }
+
+                    if (isset($seenEntries[$entry])) {
+                        $errors[] = "Ditemukan entri duplikat di dalam arsip ZIP: {$entry}.";
+
+                        continue;
+                    }
+                    $seenEntries[$entry] = true;
+
+                    if ($isEncrypted && (($stat['encryption_method'] ?? 0) !== ZipArchive::EM_AES_256)) {
+                        $errors[] = "Enkripsi entri {$entry} pada indeks arsip tidak sesuai standar AES-256.";
+                    }
+
+                    if ($entry === 'manifest.json') {
+                        continue;
+                    }
+                    if (! array_key_exists($entry, $checksums)) {
+                        $errors[] = "Ditemukan berkas asing tidak terdaftar di dalam arsip: {$entry}.";
+                    }
+                }
+
                 $totalExtractedBytes = 0;
 
                 foreach ($checksums as $entryName => $expectedHash) {
@@ -694,18 +771,6 @@ class BackupService
                     }
 
                     $checkedFiles++;
-                }
-
-                // Lapis 3c: Pastikan tidak ada berkas asing yang disisipkan ke dalam arsip ZIP
-                for ($i = 0; $i < $zip->numFiles; $i++) {
-                    $stat = $zip->statIndex($i);
-                    $entry = is_array($stat) ? (string) ($stat['name'] ?? '') : '';
-                    if ($entry === '' || $entry === 'manifest.json') {
-                        continue;
-                    }
-                    if (! array_key_exists($entry, $checksums)) {
-                        $errors[] = "Ditemukan berkas asing tidak terdaftar di dalam arsip: {$entry}.";
-                    }
                 }
             }
         } finally {
@@ -933,7 +998,12 @@ class BackupService
             return $dedicated;
         }
 
-        return (string) config('app.key', 'ruang-temu-buku-backup-key');
+        $appKey = trim((string) (config('app.key') ?? ''));
+        if ($appKey === '') {
+            throw new RuntimeException('Kunci penandatanganan backup (BACKUP_SIGNING_KEY / APP_KEY) belum dikonfigurasi.');
+        }
+
+        return $appKey;
     }
 
     /**
@@ -1140,8 +1210,9 @@ class BackupService
                 $publicDisk = Storage::disk('public');
                 foreach ((array) ($manifest['deleted_covers'] ?? []) as $deletedEntry) {
                     $entryStr = (string) $deletedEntry;
-                    if (str_starts_with($entryStr, 'covers/') && $publicDisk->exists($entryStr)) {
-                        if ($publicDisk->delete($entryStr)) {
+                    $safeEntry = 'covers/'.basename($entryStr);
+                    if ($entryStr === $safeEntry && $publicDisk->exists($safeEntry)) {
+                        if ($publicDisk->delete($safeEntry)) {
                             $coversDeleted++;
                         }
                     }

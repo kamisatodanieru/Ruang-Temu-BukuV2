@@ -1,8 +1,13 @@
 Options -Indexes
 
+<FilesMatch "(?i)^(manifest\.json|hot|\..*)$">
+    Require all denied
+</FilesMatch>
+
 <IfModule mod_headers.c>
     Header always unset X-Powered-By
     Header unset X-Powered-By
+    Header always set X-Content-Type-Options "nosniff"
 </IfModule>
 
 <IfModule mod_rewrite.c>

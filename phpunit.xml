@@ -42,5 +42,6 @@
         <env name="AUDIT_SIEM_ENABLED" value="false"/>
         <env name="BACKUP_ALERT_EMAIL" value=""/>
         <env name="BACKUP_ALERT_WEBHOOK_URL" value=""/>
+        <env name="MIDTRANS_VERIFY_WEBHOOK_VIA_API" value="false"/>
     </php>
 </phpunit>
