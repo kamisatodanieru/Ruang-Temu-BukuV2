@@ -33,6 +33,7 @@
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
         <env name="CAPTCHA_ENABLED" value="false"/>
+        <env name="THROTTLE_DISABLED_LOCAL" value="false"/>
         <env name="AUTH_TIMING_EQUALIZATION_MS" value="0"/>
         <env name="BACKUP_SIGNING_KEY" value=""/>
         <env name="BACKUP_OFFSITE_DISK" value=""/>

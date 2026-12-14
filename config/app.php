@@ -30,6 +30,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Disable Route Throttle in Local Environment (DAST/ZAP Scanning)
+    |--------------------------------------------------------------------------
+    |
+    | Hanya berlaku ketika APP_ENV=local untuk menonaktifkan middleware throttle
+    | sementara saat pengujian keamanan (ZAP Active Scan). Abaikan di produksi.
+    |
+    */
+
+    'disable_throttle_local' => (bool) env('THROTTLE_DISABLED_LOCAL', false),
+
+    /*
+    |--------------------------------------------------------------------------
     | Application Debug Mode
     |--------------------------------------------------------------------------
     |

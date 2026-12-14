@@ -45,7 +45,16 @@ class SecurityRegressionTest extends TestCase
         $response->assertHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
         $this->assertNotEmpty($response->headers->get('Content-Security-Policy'));
         $this->assertStringContainsString("default-src 'self'", (string) $response->headers->get('Content-Security-Policy'));
+        $this->assertStringNotContainsString('fonts.googleapis.com', (string) $response->headers->get('Content-Security-Policy'));
+        $this->assertStringNotContainsString('fonts.gstatic.com', (string) $response->headers->get('Content-Security-Policy'));
+        $response->assertDontSee('fonts.googleapis.com', false);
+        $response->assertDontSee('fonts.gstatic.com', false);
         $response->assertHeaderMissing('X-Powered-By');
+
+        $loginResponse = $this->get(route('login'));
+        $loginResponse->assertOk();
+        $loginResponse->assertDontSee('fonts.googleapis.com', false);
+        $loginResponse->assertDontSee('fonts.gstatic.com', false);
     }
 
     public function test_all_response_cookies_have_httponly_flag_and_redirects_have_empty_body(): void
@@ -763,12 +772,32 @@ class SecurityRegressionTest extends TestCase
         $this->assertStringContainsString('Require all denied', $rootHtaccess);
         $this->assertStringContainsString('<FilesMatch', $publicHtaccess);
         $this->assertStringContainsString('X-Content-Type-Options "nosniff"', $publicHtaccess);
+        $this->assertStringContainsString('Strict-Transport-Security "max-age=31536000; includeSubDomains"', $publicHtaccess);
         $this->assertStringContainsString('(?i)', $uploadHtaccess);
         $this->assertStringContainsString('X-Content-Type-Options "nosniff"', $uploadHtaccess);
+        $this->assertStringContainsString('Strict-Transport-Security "max-age=31536000; includeSubDomains"', $uploadHtaccess);
 
         $this->assertFileExists(database_path('.htaccess'));
         $this->assertFileExists(storage_path('app/private/.htaccess'));
         $this->assertFileExists(storage_path('logs/.htaccess'));
         $this->assertFileExists(storage_path('framework/.htaccess'));
+    }
+
+    public function test_throttle_cannot_be_disabled_outside_local_environment(): void
+    {
+        config(['app.disable_throttle_local' => true]);
+        $this->assertFalse($this->app->environment('local'));
+
+        for ($i = 1; $i <= 6; $i++) {
+            $response = $this->post(route('password.email'), [
+                'email' => "ratelimit-check-{$i}@example.test",
+            ]);
+            $this->assertNotSame(429, $response->status(), "Request ke-{$i} seharusnya belum terkena throttle 429.");
+        }
+
+        $blockedResponse = $this->post(route('password.email'), [
+            'email' => 'ratelimit-check-7@example.test',
+        ]);
+        $blockedResponse->assertStatus(429);
     }
 }

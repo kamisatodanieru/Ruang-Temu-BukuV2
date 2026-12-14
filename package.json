@@ -7,6 +7,9 @@
         "dev": "vite"
     },
     "devDependencies": {
+        "@fontsource/fraunces": "^5.3.2",
+        "@fontsource/jetbrains-mono": "^5.3.1",
+        "@fontsource/plus-jakarta-sans": "^5.3.1",
         "@tailwindcss/vite": "^4.0.0",
         "axios": "^1.11.0",
         "concurrently": "^9.0.1",

@@ -47,8 +47,8 @@ class SecurityHeadersMiddleware
         $csp = implode('; ', [
             "default-src 'self'",
             $scriptSrc,
-            "style-src 'self' 'nonce-{$nonce}' https://fonts.googleapis.com",
-            "font-src 'self' https://fonts.gstatic.com data:",
+            "style-src 'self' 'nonce-{$nonce}'",
+            "font-src 'self' data:",
             "img-src 'self' data: blob:",
             $frameSrc,
             $connectSrc,

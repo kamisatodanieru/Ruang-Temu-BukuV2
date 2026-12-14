@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\ConditionalThrottleRequests;
 use App\Http\Middleware\EnforceSessionSecurity;
 use App\Http\Middleware\EnsureUserIsActive;
 use App\Http\Middleware\RoleMiddleware;
@@ -49,6 +50,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'role' => RoleMiddleware::class,
             'active' => EnsureUserIsActive::class,
+            'throttle' => ConditionalThrottleRequests::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

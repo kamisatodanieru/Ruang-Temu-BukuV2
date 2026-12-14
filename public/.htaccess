@@ -7,7 +7,10 @@ Options -Indexes
 <IfModule mod_headers.c>
     Header always unset X-Powered-By
     Header unset X-Powered-By
+    Header unset X-Content-Type-Options
     Header always set X-Content-Type-Options "nosniff"
+    Header unset Strict-Transport-Security "expr=%{HTTPS} == 'on' || req('X-Forwarded-Proto') == 'https'"
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" "expr=%{HTTPS} == 'on' || req('X-Forwarded-Proto') == 'https'"
 </IfModule>
 
 <IfModule mod_rewrite.c>
