@@ -53,6 +53,7 @@ class User extends Authenticatable
             'status' => UserStatus::class,
             'last_login_at' => 'datetime',
             'last_reviewed_at' => 'datetime',
+            'two_factor_enabled_at' => 'datetime',
         ];
     }
 
@@ -118,6 +119,38 @@ class User extends Authenticatable
     public function payments(): HasMany
     {
         return $this->hasMany(Payment::class);
+    }
+
+    public function webAuthnCredentials(): HasMany
+    {
+        return $this->hasMany(WebAuthnCredential::class);
+    }
+
+    public function recoveryCodes(): HasMany
+    {
+        return $this->hasMany(TwoFactorRecoveryCode::class);
+    }
+
+    public function unusedRecoveryCodes(): HasMany
+    {
+        return $this->hasMany(TwoFactorRecoveryCode::class)->whereNull('used_at');
+    }
+
+    public function hasTwoFactorEnabled(): bool
+    {
+        return $this->two_factor_enabled_at !== null;
+    }
+
+    public function isPrivilegedRole(): bool
+    {
+        return $this->isAdmin() || $this->isPetugas();
+    }
+
+    public function requiresTwoFactorSetup(): bool
+    {
+        return (bool) config('webauthn.enforce_for_privileged', true)
+            && $this->isPrivilegedRole()
+            && ! $this->hasTwoFactorEnabled();
     }
 
     public function isActive(): bool

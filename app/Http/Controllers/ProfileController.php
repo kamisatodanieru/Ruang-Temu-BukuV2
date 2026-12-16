@@ -21,8 +21,22 @@ class ProfileController extends Controller
         $user = $request->user()->loadMissing('role');
         Gate::authorize('updateProfile', $user);
 
+        $credentials = $user->webAuthnCredentials()
+            ->select(['id', 'user_id', 'name', 'transports', 'last_used_at', 'created_at'])
+            ->latest('id')
+            ->get();
+
+        $unusedRecoveryCodesCount = $user->unusedRecoveryCodes()->count();
+        $isPrivilegedTwoFactorRequired = (bool) config('webauthn.enforce_for_privileged', true)
+            && $user->isPrivilegedRole();
+
         return view('profile.edit', [
             'user' => $user,
+            'credentials' => $credentials,
+            'unusedRecoveryCodesCount' => $unusedRecoveryCodesCount,
+            'passwordConfirmedRecently' => $this->hasRecentPasswordConfirmation($request),
+            'isPrivilegedTwoFactorRequired' => $isPrivilegedTwoFactorRequired,
+            'requiresTwoFactorSetup' => $user->requiresTwoFactorSetup(),
         ]);
     }
 

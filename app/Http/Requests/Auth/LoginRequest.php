@@ -155,12 +155,12 @@ class LoginRequest extends FormRequest
     }
 
     /**
-     * Autentikasi kredensial request dengan progressive rate limiting (3x gagal -> 1m, 15m, 1j),
-     * pesan generik, dan pemeriksaan status akun.
+     * Verifikasi kredensial request dengan progressive rate limiting (3x gagal -> 1m, 15m, 1j),
+     * pesan generik, dan pemeriksaan status akun tanpa langsung membuat sesi login.
      *
      * @throws ValidationException
      */
-    public function authenticate(): void
+    public function validateCredentials(): User
     {
         $this->ensureIsNotRateLimited();
 
@@ -201,12 +201,24 @@ class LoginRequest extends FormRequest
             return $candidate;
         }, $timeboxMicroseconds);
 
+        $this->clearRateLimitingState();
+        Cache::put($this->knownIpCacheKey(), true, now()->addDays(30));
+
+        return $user;
+    }
+
+    /**
+     * Autentikasi kredensial request sekaligus buat sesi login pengguna.
+     *
+     * @throws ValidationException
+     */
+    public function authenticate(): void
+    {
+        $user = $this->validateCredentials();
+
         // Larang cookie "Ingat saya" persisten untuk peran istimewa (Admin & Petugas)
         $allowRemember = $user->isAnggota() && $this->boolean('remember');
         Auth::login($user, $allowRemember);
-
-        $this->clearRateLimitingState();
-        Cache::put($this->knownIpCacheKey(), true, now()->addDays(30));
     }
 
     /**

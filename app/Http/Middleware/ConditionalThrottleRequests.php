@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use Closure;
+use Illuminate\Http\Request;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -11,7 +12,7 @@ class ConditionalThrottleRequests extends ThrottleRequests
     /**
      * Izinkan bypass rate-limiter hanya pada lingkungan local ketika flag DAST diaktifkan.
      *
-     * @param  \Illuminate\Http\Request  $request
+     * @param  Request  $request
      * @param  int|string  $maxAttempts
      * @param  float|int  $decayMinutes
      * @param  string  $prefix

@@ -7,6 +7,7 @@ use App\Services\CaptchaService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Session\EncryptedStore;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
@@ -374,5 +375,63 @@ class CaptchaSecurityTest extends TestCase
             'captcha' => $forgotCode,
         ])->assertRedirect(route('password.request'))
             ->assertSessionHasErrors('captcha');
+    }
+
+    public function test_concurrent_session_snapshots_cannot_replay_single_use_captcha(): void
+    {
+        $sessionManager = app('session');
+        $encrypter = app('encrypter');
+        $handler = $sessionManager->driver('database')->getHandler();
+        $sessionId = str_repeat('a', 40);
+
+        $service = app(CaptchaService::class);
+
+        $storeInitial = new EncryptedStore('rtb_session', $handler, $encrypter);
+        $storeInitial->setId($sessionId);
+        $storeInitial->start();
+        $reqInitial = Request::create('/captcha/register', 'GET');
+        $reqInitial->setLaravelSession($storeInitial);
+        $code1 = $service->generate($reqInitial, 'register', 'tok1');
+        $storeInitial->save();
+
+        // Dua request paralel membaca row sessions yang sama sebelum salah satunya menyimpan perubahan
+        $storeConcurrent1 = new EncryptedStore('rtb_session', $handler, $encrypter);
+        $storeConcurrent1->setId($sessionId);
+        $storeConcurrent1->start();
+        $req1 = Request::create('/register', 'POST');
+        $req1->setLaravelSession($storeConcurrent1);
+
+        $storeConcurrent2 = new EncryptedStore('rtb_session', $handler, $encrypter);
+        $storeConcurrent2->setId($sessionId);
+        $storeConcurrent2->start();
+        $req2 = Request::create('/register', 'POST');
+        $req2->setLaravelSession($storeConcurrent2);
+
+        $this->assertTrue($service->verifyAndConsume($req1, 'register', $code1, 'tok1'));
+        $this->assertFalse($service->verifyAndConsume($req2, 'register', $code1, 'tok1'));
+
+        $storeConcurrent1->save();
+        $storeConcurrent2->save();
+
+        // Request berurutan setelah sesi tersimpan tetap ditolak
+        $storeSequential = new EncryptedStore('rtb_session', $handler, $encrypter);
+        $storeSequential->setId($sessionId);
+        $storeSequential->start();
+        $reqSequential = Request::create('/register', 'POST');
+        $reqSequential->setLaravelSession($storeSequential);
+
+        $this->assertFalse($service->verifyAndConsume($reqSequential, 'register', $code1, 'tok1'));
+
+        // Tantangan baru pada token key yang sama memakai nonce unik dan tetap berfungsi normal
+        $code2 = $service->generate($reqSequential, 'register', 'tok1');
+        $storeSequential->save();
+
+        $storeFresh = new EncryptedStore('rtb_session', $handler, $encrypter);
+        $storeFresh->setId($sessionId);
+        $storeFresh->start();
+        $reqFresh = Request::create('/register', 'POST');
+        $reqFresh->setLaravelSession($storeFresh);
+
+        $this->assertTrue($service->verifyAndConsume($reqFresh, 'register', $code2, 'tok1'));
     }
 }

@@ -192,6 +192,15 @@
                                     <td class="px-5 py-4">
                                         <div class="flex flex-wrap items-center gap-2">
                                             <span class="font-medium text-slate-900">{{ $item->name }}</span>
+                                            @if ($item->hasTwoFactorEnabled())
+                                                <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                    2FA Aktif ({{ $item->web_authn_credentials_count ?? 0 }})
+                                                </span>
+                                            @else
+                                                <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                                                    2FA Nonaktif
+                                                </span>
+                                            @endif
                                             @if ($isDormant)
                                                 <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-900 border border-amber-300">
                                                     Dormant
@@ -280,6 +289,20 @@
                                                             <button type="submit"
                                                                     class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition whitespace-nowrap {{ $item->isActive() ? 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200' : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200' }}">
                                                                 {{ $item->isActive() ? 'Nonaktifkan' : 'Aktifkan' }}
+                                                            </button>
+                                                        </form>
+                                                    @endif
+                                                @endcan
+
+                                                @can('resetTwoFactor', $item)
+                                                    @if ($item->hasTwoFactorEnabled() || ($item->web_authn_credentials_count ?? 0) > 0)
+                                                        <form method="POST" action="{{ route('admin.users.reset-two-factor', $item) }}" class="inline"
+                                                              data-confirm="Reset seluruh kredensial 2FA biometrik & kode pemulihan milik {{ $item->name }}? Semua sesi login aktif akun ini juga akan diputus.">
+                                                            @csrf
+                                                            @method('DELETE')
+                                                            <button type="submit"
+                                                                    class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 transition whitespace-nowrap">
+                                                                Reset 2FA
                                                             </button>
                                                         </form>
                                                     @endif

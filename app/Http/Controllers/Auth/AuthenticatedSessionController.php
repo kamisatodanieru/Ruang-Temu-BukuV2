@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Services\ActivityLogger;
+use App\Services\TwoFactorService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -22,26 +23,30 @@ class AuthenticatedSessionController extends Controller
     }
 
     /**
-     * Proses autentikasi dan regenerasi session.
+     * Proses autentikasi dan regenerasi session (atau arahkan ke verifikasi 2FA jika aktif).
      */
-    public function store(LoginRequest $request): RedirectResponse
+    public function store(LoginRequest $request, TwoFactorService $twoFactorService): RedirectResponse
     {
-        $request->authenticate();
+        $user = $request->validateCredentials();
+        $allowRemember = $user->isAnggota() && $request->boolean('remember');
 
+        if ($user->hasTwoFactorEnabled()) {
+            $twoFactorService->beginChallenge($request, $user, $allowRemember);
+
+            return redirect()->route('two-factor.challenge');
+        }
+
+        Auth::login($user, $allowRemember);
         $request->session()->regenerate();
-
-        $user = $request->user();
 
         $request->session()->put([
             'auth.session_started_at' => now()->getTimestamp(),
             'auth.user_agent_hash' => hash('sha256', (string) $request->userAgent()),
-            'auth.session_user_id' => $user?->getAuthIdentifier(),
+            'auth.session_user_id' => $user->getAuthIdentifier(),
         ]);
 
-        if ($user !== null) {
-            $user->last_login_at = now();
-            $user->save();
-        }
+        $user->last_login_at = now();
+        $user->save();
 
         ActivityLogger::record(
             action: 'auth.login',
@@ -50,6 +55,12 @@ class AuthenticatedSessionController extends Controller
             actor: $user,
             request: $request,
         );
+
+        if ($user->requiresTwoFactorSetup()) {
+            return redirect()
+                ->to(route('profile.edit').'#keamanan-2fa')
+                ->with('error', 'Akun Admin dan Petugas wajib mengaktifkan 2FA Biometrik sebelum dapat mengakses menu operasional.');
+        }
 
         return redirect()->intended(route('dashboard'));
     }

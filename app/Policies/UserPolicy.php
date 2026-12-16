@@ -62,4 +62,12 @@ class UserPolicy
     {
         return $actor->isAdmin() && $actor->id !== $target->id;
     }
+
+    /**
+     * Hanya Admin yang dapat mereset 2FA akun pengguna lain dalam keadaan darurat.
+     */
+    public function resetTwoFactor(User $actor, User $target): bool
+    {
+        return $actor->isAdmin() && $actor->id !== $target->id;
+    }
 }

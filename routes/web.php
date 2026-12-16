@@ -13,11 +13,13 @@ use App\Http\Controllers\Auth\ConfirmablePasswordController;
 use App\Http\Controllers\Auth\NewPasswordController;
 use App\Http\Controllers\Auth\PasswordResetLinkController;
 use App\Http\Controllers\Auth\RegisteredUserController;
+use App\Http\Controllers\Auth\TwoFactorChallengeController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Member\LoanController as MemberLoanController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\ProfileTwoFactorController;
 use App\Http\Controllers\Staff\LoanController as StaffLoanController;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
@@ -48,6 +50,24 @@ Route::middleware('guest')->group(function () {
     Route::get('login', [AuthenticatedSessionController::class, 'create'])->name('login');
     Route::post('login', [AuthenticatedSessionController::class, 'store'])->middleware('throttle:30,1');
 
+    Route::get('two-factor-challenge', [TwoFactorChallengeController::class, 'show'])->name('two-factor.challenge');
+    Route::post('two-factor-challenge/webauthn/options', [TwoFactorChallengeController::class, 'webauthnOptions'])
+        ->middleware('throttle:20,1')
+        ->block(5, 5)
+        ->name('two-factor.webauthn.options');
+    Route::post('two-factor-challenge/webauthn/verify', [TwoFactorChallengeController::class, 'verifyWebAuthn'])
+        ->middleware('throttle:20,1')
+        ->block(5, 5)
+        ->name('two-factor.webauthn.verify');
+    Route::post('two-factor-challenge/recovery', [TwoFactorChallengeController::class, 'verifyRecoveryCode'])
+        ->middleware('throttle:10,1')
+        ->block(5, 5)
+        ->name('two-factor.recovery');
+    Route::post('two-factor-challenge/cancel', [TwoFactorChallengeController::class, 'cancel'])
+        ->middleware('throttle:20,1')
+        ->block(5, 5)
+        ->name('two-factor.cancel');
+
     Route::get('forgot-password', [PasswordResetLinkController::class, 'create'])->name('password.request');
     Route::post('forgot-password', [PasswordResetLinkController::class, 'store'])
         ->middleware('throttle:6,1')
@@ -59,7 +79,7 @@ Route::middleware('guest')->group(function () {
         ->name('password.store');
 });
 
-Route::middleware(['auth', 'active'])->group(function () {
+Route::middleware(['auth', 'active', 'two_factor.enrolled'])->group(function () {
     Route::post('logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
 
     Route::get('confirm-password', [ConfirmablePasswordController::class, 'show'])->name('password.confirm');
@@ -71,6 +91,23 @@ Route::middleware(['auth', 'active'])->group(function () {
 
     Route::get('profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('profile', [ProfileController::class, 'update'])->middleware('throttle:10,1')->name('profile.update');
+
+    Route::prefix('profile/two-factor')
+        ->name('profile.two-factor.')
+        ->group(function () {
+            Route::post('webauthn/options', [ProfileTwoFactorController::class, 'registrationOptions'])
+                ->middleware('throttle:20,1')
+                ->name('webauthn.options');
+            Route::post('webauthn', [ProfileTwoFactorController::class, 'storeCredential'])
+                ->middleware('throttle:10,1')
+                ->name('webauthn.store');
+            Route::delete('webauthn/{credential}', [ProfileTwoFactorController::class, 'destroyCredential'])
+                ->middleware('throttle:10,1')
+                ->name('webauthn.destroy');
+            Route::post('recovery-codes', [ProfileTwoFactorController::class, 'regenerateRecoveryCodes'])
+                ->middleware('throttle:10,1')
+                ->name('recovery-codes.regenerate');
+        });
 
     // Route Peminjaman khusus Anggota
     Route::middleware('role:anggota')
@@ -158,6 +195,9 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::post('users/{user}/review', [AdminUserController::class, 'reviewAccess'])
                 ->middleware('throttle:30,1')
                 ->name('users.review');
+            Route::delete('users/{user}/two-factor', [AdminUserController::class, 'resetTwoFactor'])
+                ->middleware('throttle:10,1')
+                ->name('users.reset-two-factor');
 
             Route::get('reports', [AdminReportController::class, 'index'])->name('reports.index');
             Route::get('reports/export', [AdminReportController::class, 'exportCsv'])

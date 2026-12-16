@@ -106,6 +106,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`job_batches` TO 'rt
 GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`job_batches` TO 'rtb_app'@'localhost';
 GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`failed_jobs` TO 'rtb_app'@'127.0.0.1';
 GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`failed_jobs` TO 'rtb_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`webauthn_credentials` TO 'rtb_app'@'127.0.0.1';
+GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`webauthn_credentials` TO 'rtb_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`two_factor_recovery_codes` TO 'rtb_app'@'127.0.0.1';
+GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`two_factor_recovery_codes` TO 'rtb_app'@'localhost';
 
 -- ----------------------------------------------------------------------------
 -- 3. Akun Auditor Read-Only (Opsional untuk Audit Hak Akses & Investigasi Eksternal)

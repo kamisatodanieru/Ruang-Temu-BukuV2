@@ -10,6 +10,7 @@ export default defineConfig({
                 'resources/js/app.js',
                 'resources/js/admin.js',
                 'resources/js/payment.js',
+                'resources/js/webauthn.js',
             ],
             refresh: true,
         }),

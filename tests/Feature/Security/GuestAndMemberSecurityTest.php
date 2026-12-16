@@ -799,4 +799,48 @@ class GuestAndMemberSecurityTest extends TestCase
 
         $this->assertTrue(Hash::check('InitialInactivePass123!', $inactive->fresh()->password));
     }
+
+    public function test_empty_trusted_proxies_ignores_forwarded_for_and_forwarded_proto_from_loopback(): void
+    {
+        config([
+            'trustedproxy.proxies' => [],
+            'session.secure' => false,
+            'captcha.enabled' => false,
+        ]);
+
+        $targetUser = User::factory()->anggota()->create([
+            'email' => 'empty.proxy@example.com',
+            'password' => 'CorrectPassword123!',
+        ]);
+
+        // Ketika trustedproxy.proxies kosong, 127.0.0.1 tidak boleh dipercaya memalsukan X-Forwarded-For
+        for ($i = 1; $i <= 3; $i++) {
+            $res = $this->from('/login')
+                ->withServerVariables(['REMOTE_ADDR' => '127.0.0.1'])
+                ->withHeaders(['X-Forwarded-For' => "198.51.100.{$i}"])
+                ->post('/login', [
+                    'email' => $targetUser->email,
+                    'password' => 'WrongPassword123!',
+                ]);
+        }
+
+        $this->assertStringContainsString(
+            'Terlalu banyak percobaan login',
+            (string) $res->getSession()->get('errors')?->first('email')
+        );
+
+        // X-Forwarded-Proto: https dari 127.0.0.1 di atas HTTP polos juga harus diabaikan (isSecure=false, cookie tidak Secure)
+        $getRes = $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1'])
+            ->withHeaders(['X-Forwarded-Proto' => 'https'])
+            ->get('http://localhost/login');
+
+        $getRes->assertOk();
+        $this->assertFalse(request()->isSecure());
+
+        $cookies = $getRes->headers->getCookies();
+        $this->assertNotEmpty($cookies);
+        foreach ($cookies as $cookie) {
+            $this->assertFalse($cookie->isSecure());
+        }
+    }
 }

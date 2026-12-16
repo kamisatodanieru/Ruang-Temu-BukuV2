@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 
 class CaptchaService
 {
@@ -297,12 +298,14 @@ class CaptchaService
         $ttlSeconds = max(30, (int) config('captcha.ttl_seconds', 300));
         $tokenKey = $this->normalizeToken($token);
         $now = now()->timestamp;
+        $nonce = bin2hex(random_bytes(16));
 
         $bucket = $this->readBucket($request, $context, $now);
         unset($bucket[$tokenKey]);
         $bucket[$tokenKey] = [
             'hash' => $this->hashCode($code),
             'expires_at' => $now + $ttlSeconds,
+            'nonce' => $nonce,
         ];
 
         while (count($bucket) > self::MAX_ACTIVE_TOKENS) {
@@ -338,6 +341,10 @@ class CaptchaService
             return false;
         }
 
+        if (! $this->markChallengeConsumed($request, $context, $tokenKey, $record, $now)) {
+            return false;
+        }
+
         if (! is_scalar($input)) {
             return false;
         }
@@ -359,8 +366,12 @@ class CaptchaService
             return;
         }
 
+        $now = now()->timestamp;
         $tokenKey = $this->normalizeToken($token);
-        $bucket = $this->readBucket($request, $context, now()->timestamp);
+        $bucket = $this->readBucket($request, $context, $now);
+        if (isset($bucket[$tokenKey])) {
+            $this->markChallengeConsumed($request, $context, $tokenKey, $bucket[$tokenKey], $now);
+        }
         unset($bucket[$tokenKey]);
         $this->writeBucket($request, $context, $bucket);
     }
@@ -495,7 +506,7 @@ class CaptchaService
     }
 
     /**
-     * @return array<string, array{hash: string, expires_at: int}>
+     * @return array<string, array{hash: string, expires_at: int, nonce?: string}>
      */
     private function readBucket(Request $request, string $context, int $now): array
     {
@@ -523,13 +534,35 @@ class CaptchaService
             if ($now > $expiresAt) {
                 continue;
             }
-            $bucket[$key] = [
+            $item = [
                 'hash' => (string) $entry['hash'],
                 'expires_at' => $expiresAt,
             ];
+            if (isset($entry['nonce']) && is_string($entry['nonce']) && $entry['nonce'] !== '') {
+                $item['nonce'] = $entry['nonce'];
+            }
+            $bucket[$key] = $item;
         }
 
         return $bucket;
+    }
+
+    /**
+     * Pastikan setiap tantangan CAPTCHA hanya dapat dikonsumsi satu kali secara atomik
+     * meskipun dua permintaan paralel membaca snapshot sesi database yang sama.
+     *
+     * @param  array{hash: string, expires_at: int, nonce?: string}  $record
+     */
+    private function markChallengeConsumed(Request $request, string $context, string $tokenKey, array $record, int $now): bool
+    {
+        $sessionId = $request->session()->getId();
+        $challengeId = isset($record['nonce']) && is_string($record['nonce']) && $record['nonce'] !== ''
+            ? $record['nonce']
+            : $record['hash'].':'.$record['expires_at'];
+        $cacheKey = 'rtb_captcha_consumed:'.hash('sha256', $sessionId.'|'.$context.'|'.$tokenKey.'|'.$challengeId);
+        $ttlSeconds = max(1, (int) $record['expires_at'] - $now + 5);
+
+        return Cache::add($cacheKey, 1, $ttlSeconds);
     }
 
     /**

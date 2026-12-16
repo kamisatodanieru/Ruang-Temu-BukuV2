@@ -5,8 +5,11 @@ namespace Tests\Feature\Admin;
 use App\Models\Book;
 use App\Models\Category;
 use App\Models\User;
+use App\Models\WebAuthnCredential;
 use App\Services\BackupScheduleService;
 use App\Services\BackupService;
+use App\Services\TwoFactorService;
+use App\Services\WebAuthnService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -860,6 +863,82 @@ class BackupManagementTest extends TestCase
             $service->signingKey();
         } finally {
             config(['app.key' => $origAppKey]);
+        }
+    }
+
+    public function test_backup_and_restore_preserve_two_factor_tables_and_consistent_user_state(): void
+    {
+        config(['library.backup.archive_password' => 'TwoFactorBackupKey123!']);
+
+        $admin = User::factory()->admin()->create(['password' => 'SecretPassword123!']);
+        $cred = new WebAuthnCredential(['name' => 'YubiKey Admin']);
+        $cred->user_id = $admin->id;
+        $cred->credential_id = WebAuthnService::base64UrlEncode(random_bytes(32));
+        $cred->credential_id_hash = hash('sha256', random_bytes(32));
+        $cred->public_key_pem = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdummy\n-----END PUBLIC KEY-----\n";
+        $cred->sign_count = 7;
+        $cred->transports = ['usb'];
+        $cred->save();
+
+        $admin->two_factor_enabled_at = now();
+        $admin->save();
+
+        app(TwoFactorService::class)->generateRecoveryCodes($admin);
+
+        $service = app(BackupService::class);
+        $created = $service->createBackup('db', $admin);
+
+        $this->assertSame(1, $created['manifest']['table_counts']['webauthn_credentials'] ?? null);
+        $this->assertSame(8, $created['manifest']['table_counts']['two_factor_recovery_codes'] ?? null);
+
+        $restoreTestReport = $service->testRestore($created['filename']);
+        $this->assertTrue($restoreTestReport['valid']);
+
+        // Pulihkan ke DB SQLite terisolasi kosong untuk memastikan tabel & baris 2FA ikut pulih utuh
+        $restoreFile = tempnam(sys_get_temp_dir(), 'rtb_restore_2fa_');
+        $this->assertIsString($restoreFile);
+        try {
+            config([
+                'database.connections.sqlite_restore_2fa' => [
+                    'driver' => 'sqlite',
+                    'database' => $restoreFile,
+                    'prefix' => '',
+                    'foreign_key_constraints' => true,
+                ],
+            ]);
+
+            $restored = $service->restoreBackup($created['filename'], 'sqlite_restore_2fa', false);
+            $this->assertGreaterThanOrEqual(13, $restored['tables_restored']);
+
+            $restoredUser = DB::connection('sqlite_restore_2fa')->table('users')->where('id', $admin->id)->first();
+            $this->assertNotNull($restoredUser);
+            $this->assertNotNull($restoredUser->two_factor_enabled_at);
+
+            $restoredCreds = DB::connection('sqlite_restore_2fa')->table('webauthn_credentials')->where('user_id', $admin->id)->get();
+            $this->assertCount(1, $restoredCreds);
+            $this->assertSame('YubiKey Admin', $restoredCreds[0]->name);
+            $this->assertSame(7, (int) $restoredCreds[0]->sign_count);
+
+            $restoredCodes = DB::connection('sqlite_restore_2fa')->table('two_factor_recovery_codes')->where('user_id', $admin->id)->count();
+            $this->assertSame(8, $restoredCodes);
+
+            // Simulasikan reset 2FA pada database target lalu restore in-place: kredensial & recovery codes harus ikut pulih
+            DB::connection('sqlite_restore_2fa')->table('webauthn_credentials')->where('user_id', $admin->id)->delete();
+            DB::connection('sqlite_restore_2fa')->table('two_factor_recovery_codes')->where('user_id', $admin->id)->delete();
+            DB::connection('sqlite_restore_2fa')->table('users')->where('id', $admin->id)->update(['two_factor_enabled_at' => null]);
+
+            $this->assertSame(0, DB::connection('sqlite_restore_2fa')->table('webauthn_credentials')->where('user_id', $admin->id)->count());
+            $this->assertSame(0, DB::connection('sqlite_restore_2fa')->table('two_factor_recovery_codes')->where('user_id', $admin->id)->count());
+
+            $service->restoreBackup($created['filename'], 'sqlite_restore_2fa', false);
+            $reRestoredUser = DB::connection('sqlite_restore_2fa')->table('users')->where('id', $admin->id)->first();
+            $this->assertNotNull($reRestoredUser);
+            $this->assertNotNull($reRestoredUser->two_factor_enabled_at);
+            $this->assertSame(1, DB::connection('sqlite_restore_2fa')->table('webauthn_credentials')->where('user_id', $admin->id)->count());
+            $this->assertSame(8, DB::connection('sqlite_restore_2fa')->table('two_factor_recovery_codes')->where('user_id', $admin->id)->count());
+        } finally {
+            DB::purge('sqlite_restore_2fa');
+            @unlink($restoreFile);
         }
     }
 }

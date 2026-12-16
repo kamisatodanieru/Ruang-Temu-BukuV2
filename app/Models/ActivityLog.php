@@ -13,6 +13,20 @@ class ActivityLog extends Model
 
     public const ACTION_ACCESS_DENIED = 'auth.access_denied';
 
+    public const ACTION_2FA_VERIFIED = 'auth.2fa_verified';
+
+    public const ACTION_2FA_FAILED = 'auth.2fa_failed';
+
+    public const ACTION_2FA_SIGN_COUNT_ANOMALY = 'auth.2fa_sign_count_anomaly';
+
+    public const ACTION_2FA_CREDENTIAL_REGISTERED = 'auth.2fa_credential_registered';
+
+    public const ACTION_2FA_CREDENTIAL_DELETED = 'auth.2fa_credential_deleted';
+
+    public const ACTION_2FA_RECOVERY_REGENERATED = 'auth.2fa_recovery_codes_regenerated';
+
+    public const ACTION_2FA_RESET_BY_ADMIN = 'auth.2fa_reset_by_admin';
+
     protected $fillable = [
         'user_id',
         'action',
@@ -46,6 +60,8 @@ class ActivityLog extends Model
         return in_array($this->action, [
             self::ACTION_LOGIN_FAILED,
             self::ACTION_ACCESS_DENIED,
+            self::ACTION_2FA_FAILED,
+            self::ACTION_2FA_SIGN_COUNT_ANOMALY,
             'auth.session_hijack_suspected',
             'backup.verify_failed',
             'backup.restore_test_failed',

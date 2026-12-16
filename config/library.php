@@ -70,6 +70,8 @@ return [
             'migrations',
             'roles',
             'users',
+            'webauthn_credentials',
+            'two_factor_recovery_codes',
             'categories',
             'books',
             'tags',

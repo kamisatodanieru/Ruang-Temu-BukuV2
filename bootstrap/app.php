@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\ConditionalThrottleRequests;
 use App\Http\Middleware\EnforceSessionSecurity;
+use App\Http\Middleware\EnsurePrivilegedTwoFactor;
 use App\Http\Middleware\EnsureUserIsActive;
 use App\Http\Middleware\RoleMiddleware;
 use App\Http\Middleware\SecurityHeadersMiddleware;
@@ -50,6 +51,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'role' => RoleMiddleware::class,
             'active' => EnsureUserIsActive::class,
+            'two_factor.enrolled' => EnsurePrivilegedTwoFactor::class,
             'throttle' => ConditionalThrottleRequests::class,
         ]);
     })

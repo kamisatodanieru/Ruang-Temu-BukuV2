@@ -13,6 +13,7 @@ Aplikasi pengelolaan operasional perpustakaan fisik berbasis **Laravel 12**, **B
   - Logout wajib menggunakan metode `POST` dengan invalidasi session & regenerasi CSRF token.
   - Lupa & Reset Password menggunakan token broker Laravel dengan respons generik.
   - Pencabutan sesi aktif otomatis (*mid-session revocation*) apabila akun dinonaktifkan oleh Admin.
+  - **2FA Biometrik / Passkey (WebAuthn / FIDO2)** dan 8 kode pemulihan (*recovery codes*) sekali pakai: penegakan wajib aktivasi 2FA bagi peran istimewa (`admin` dan `petugas`) via middleware `EnsurePrivilegedTwoFactor` (`WEBAUTHN_ENFORCE_PRIVILEGED`), pengelolaan perangkat/kode pemulihan di halaman Profil, serta reset 2FA darurat oleh Admin di halaman Kelola Pengguna.
   - Header keamanan ketat (`SecurityHeadersMiddleware`): **CSP dengan *per-request nonce* untuk `script-src` dan `style-src` tanpa `'unsafe-inline'`**, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, dan cookie `HttpOnly` / `Secure`.
 - **Role-Based Access Control (RBAC) & Anti-IDOR:**
   - Tiga role: `admin`, `petugas`, dan `anggota` (serta pengunjung `guest` untuk Katalog Publik).
@@ -101,6 +102,7 @@ Kebijakan operasional dikelola secara terpusat di [config/library.php](config/li
 - `LIBRARY_DORMANT_DAYS` (default: `90` hari tidak login sebelum akun ditandai *dormant*)
 - `MIDTRANS_ENABLED_PAYMENTS` (default: `other_qris` untuk mengunci kanal pembayaran QRIS)
 - `CAPTCHA_ENABLED` (default: `true`)
+- `WEBAUTHN_RP_NAME`, `WEBAUTHN_RP_ID` (opsional; otomatis mengambil host dari `APP_URL` jika kosong), dan `WEBAUTHN_ENFORCE_PRIVILEGED` (default: `true`)
 - `BACKUP_RPO_HOURS`, `BACKUP_RTO_HOURS`, `BACKUP_RETENTION_DAYS`, `BACKUP_MAX_FILES`, `BACKUP_ARCHIVE_PASSWORD`
 
 ### Menjalankan Tugas Terjadwal (Scheduler)

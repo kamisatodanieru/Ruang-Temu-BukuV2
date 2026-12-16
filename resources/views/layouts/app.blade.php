@@ -706,6 +706,50 @@
                     </div>
                 @endif
 
+                @if ($authUser && ! $authUser->hasTwoFactorEnabled())
+                    @if ($authUser->requiresTwoFactorSetup())
+                        <div role="alert" class="mb-6 rounded-2xl bg-rose-50 border border-rose-200 p-4 text-sm text-rose-800 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+                            <div class="flex items-start sm:items-center gap-3">
+                                <svg class="w-5 h-5 text-rose-600 shrink-0 mt-0.5 sm:mt-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v3.75m0-10.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z" />
+                                </svg>
+                                <div>
+                                    <p class="font-semibold">Wajib Aktivasi 2FA Biometrik</p>
+                                    <p class="text-xs text-rose-700 mt-0.5">
+                                        Akun {{ ucfirst((string) $authUser->role?->name) }} wajib mendaftarkan minimal 1 perangkat biometrik sebelum dapat menggunakan menu operasional.
+                                    </p>
+                                </div>
+                            </div>
+                            @unless (request()->routeIs('profile.edit'))
+                                <a href="{{ route('profile.edit') }}#keamanan-2fa"
+                                   class="px-3.5 py-2 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 shadow-sm whitespace-nowrap transition">
+                                    Aktifkan Sekarang
+                                </a>
+                            @endunless
+                        </div>
+                    @elseif ($authUser->isAnggota())
+                        <div role="alert" class="mb-6 rounded-2xl bg-rose-50 border border-rose-200 p-4 text-sm text-rose-800 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+                            <div class="flex items-start sm:items-center gap-3">
+                                <svg class="w-5 h-5 text-rose-600 shrink-0 mt-0.5 sm:mt-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+                                </svg>
+                                <div>
+                                    <p class="font-semibold">Keamanan Akun Belum Optimal</p>
+                                    <p class="text-xs text-rose-700 mt-0.5">
+                                        Anda belum mengaktifkan Autentikasi Dua Faktor (2FA Biometrik). Aktifkan sekarang untuk melindungi akun Anda dari akses tidak sah.
+                                    </p>
+                                </div>
+                            </div>
+                            @unless (request()->routeIs('profile.edit'))
+                                <a href="{{ route('profile.edit') }}#keamanan-2fa"
+                                   class="px-3.5 py-2 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 shadow-sm whitespace-nowrap transition">
+                                    Aktifkan 2FA
+                                </a>
+                            @endunless
+                        </div>
+                    @endif
+                @endif
+
                 <div class="rtb-reveal">
                     {{ $slot }}
                 </div>

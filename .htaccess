@@ -27,7 +27,7 @@ Options -Indexes
     RewriteCond %{HTTPS} !=on
     RewriteCond %{REMOTE_ADDR} !^(127\.0\.0\.1|::1)$ [OR]
     RewriteCond %{HTTP:X-Forwarded-Proto} !^https$ [NC]
-    RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1|\[::1\]|[a-z0-9-]+\.trycloudflare\.com)(:\d+)?$ [NC]
+    RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1|\[::1\]|ruangtemubuku\.online|[a-z0-9-]+\.trycloudflare\.com)(:\d+)?$ [NC]
     RewriteRule ^ - [F,L]
 
     RewriteCond %{HTTPS} !=on

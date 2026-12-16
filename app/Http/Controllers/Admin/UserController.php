@@ -9,6 +9,7 @@ use App\Http\Requests\Admin\StoreUserRequest;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\ActivityLogger;
+use App\Services\TwoFactorService;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -45,10 +46,11 @@ class UserController extends Controller
                 'last_reviewed_by',
                 'last_review_decision',
                 'last_review_note',
+                'two_factor_enabled_at',
                 'created_at',
             ])
             ->with(['role:id,name', 'lastReviewer:id,name'])
-            ->withCount(['borrowedLoans', 'unpaidFines'])
+            ->withCount(['borrowedLoans', 'unpaidFines', 'webAuthnCredentials'])
             ->when($search !== '', function ($query) use ($search) {
                 $escaped = addcslashes($search, '%_\\');
                 $query->where(function ($subQuery) use ($escaped) {
@@ -303,5 +305,30 @@ class UserController extends Controller
         return redirect()
             ->route('admin.users.index')
             ->with('success', "Peninjauan akses akun {$targetName} telah dicatat ({$decisionText}).");
+    }
+
+    public function resetTwoFactor(Request $request, User $user, TwoFactorService $twoFactorService): RedirectResponse
+    {
+        Gate::authorize('resetTwoFactor', $user);
+
+        if (! $this->hasRecentPasswordConfirmation($request)) {
+            return $this->redirectForPasswordConfirmation(
+                $request,
+                route('admin.users.index'),
+                'Konfirmasi kata sandi diperlukan untuk mereset 2FA akun pengguna.',
+            );
+        }
+
+        if (! $user->hasTwoFactorEnabled() && ! $user->webAuthnCredentials()->exists()) {
+            return redirect()
+                ->route('admin.users.index')
+                ->with('status', "Akun {$user->name} belum mengaktifkan 2FA.");
+        }
+
+        $twoFactorService->resetByAdmin($request->user(), $user, $request);
+
+        return redirect()
+            ->route('admin.users.index')
+            ->with('success', "2FA akun {$user->name} berhasil direset dan seluruh sesi aktifnya telah diputus.");
     }
 }

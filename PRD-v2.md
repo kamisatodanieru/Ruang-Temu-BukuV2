@@ -21,7 +21,7 @@ Ruang Temu Buku adalah aplikasi perpustakaan berbasis web untuk mengelola katalo
 
 Sistem memiliki tiga role: Admin, Petugas, dan Anggota. Guest dapat melihat katalog, tetapi harus login sebagai Anggota untuk meminjam.
 
-MVP berfokus pada perpustakaan fisik disertai pengajuan pengembalian (`return_pending`), auto-expire permintaan `pending` (`expired`), perhitungan denda keterlambatan kumulatif (`fines`), pembayaran denda online melalui Midtrans Snap (`payments`), pelunasan tunai loket & pembebasan denda (`waived`) oleh staf, serta pengerasan autentikasi dan alur email (Catatan: implementasi fitur email bergantung pada ketersediaan penyedia SMTP pihak ketiga).
+MVP berfokus pada perpustakaan fisik disertai pengajuan pengembalian (`return_pending`), auto-expire permintaan `pending` (`expired`), perhitungan denda keterlambatan kumulatif (`fines`), pembayaran denda full-online QRIS melalui Midtrans Snap (`payments`) tanpa pelunasan tunai maupun pembebasan manual, serta pengerasan autentikasi dan alur email (Catatan: implementasi fitur email bergantung pada ketersediaan penyedia SMTP pihak ketiga).
 
 ## 2. Tujuan Produk
 
@@ -208,7 +208,7 @@ Overdue bukan status yang disimpan di kolom `loans.status`. Transaksi dianggap o
 
 Sistem menghitung hari keterlambatan (`ceil(selisih_jam / 24)`) dikalikan tarif `config('library.fine_per_day')` (default Rp 1.000/hari). Anggota yang memiliki pinjaman overdue atau denda belum lunas (`unpaid` / `pending_payment`) tidak dapat mengajukan atau disetujui untuk peminjaman baru.
 
-Tagihan denda (`fines`) menyimpan `overdue_days` dan `total_amount` secara **kumulatif**, serta `paid_amount` untuk melacak pembayaran bertahap sehingga histori total denda tetap akurat. Pembayaran diproses melalui Midtrans Snap (panggilan HTTP berada di luar `DB::transaction()` dengan urutan lock kanonik `Fine -> Payment`, pembatalan order usang ke API Midtrans, serta verifikasi signature `SHA-512` pada webhook), dilengkapi pelunasan tunai di loket oleh Petugas/Admin dan pembebasan denda (`waived`) dengan alasan wajib khusus Admin.
+Tagihan denda (`fines`) menyimpan `overdue_days` dan `total_amount` secara **kumulatif**, serta `paid_amount` untuk melacak pembayaran bertahap sehingga histori total denda tetap akurat. Pembayaran diproses melalui Midtrans Snap (panggilan HTTP berada di luar `DB::transaction()` dengan urutan lock kanonik `Fine -> Payment`, pembatalan order usang ke API Midtrans, serta verifikasi signature `SHA-512` pada webhook), dengan kanal pembayaran terkunci ke QRIS (`other_qris`) secara full-online tanpa opsi pelunasan tunai maupun pembebasan manual.
 
 ### 4.8 Dashboard
 **Admin:** jumlah buku, total/stok tersedia, anggota aktif, request Pending, transaksi Borrowed, transaksi Overdue, aktivitas terbaru.
@@ -687,7 +687,7 @@ Test otomatis bukan bukti bahwa sistem bebas kerentanan.
 | Overdue | Dihitung otomatis |
 | Blokir request karena overdue / denda belum lunas | Ya |
 | Denda keterlambatan & pembayaran | Kumulatif (`total_amount` & `paid_amount`) via Midtrans Snap |
-| Pelunasan tunai / waive staf | Didukung (tunai: Petugas/Admin; waive: khusus Admin) |
+| Pelunasan tunai / waive staf | Tidak didukung (pembayaran denda full-online QRIS via Midtrans Snap) |
 | Auto-expire `pending` | Aktif (`pending_expire_hours` default 24 jam → status `expired`) |
 | Kategori delete | Restrict jika masih direferensikan |
 | Buku delete | Soft delete; blokir jika Pending/Borrowed |
