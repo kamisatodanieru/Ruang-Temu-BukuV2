@@ -134,6 +134,9 @@ Agar jadwal **Auto-Expire peminjaman `pending`** (tiap 15 menit) dan **Backup & 
   ```bash
   php vendor/bin/pint --test
   ```
+- **CI/CD GitHub Actions:**
+  - [ci.yml](.github/workflows/ci.yml) menjalankan `composer audit`, `pint --test`, `npm run build`, seluruh `php artisan test`, serta pengujian migrasi dan integrasi pada **MySQL 8.0** di setiap *push* / *pull request* ke `main`.
+  - [cd.yml](.github/workflows/cd.yml) memverifikasi gerbang kualitas rilis pada tag `v*` atau eksekusi manual (`workflow_dispatch`) dan mengemas arsip produksi (`--no-dev`) beserta checksum `.sha256`.
 
 ---
 

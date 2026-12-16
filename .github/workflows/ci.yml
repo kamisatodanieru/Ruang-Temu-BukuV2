@@ -1,0 +1,133 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-and-tests:
+    name: Quality, Security Audit & Full Test Suite
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: gd, zip, pdo_sqlite, pdo_mysql, mbstring, openssl, curl, dom, xml, fileinfo, bcmath
+          tools: composer:v2
+          coverage: none
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Cache Composer packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.composer/cache/files
+          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-composer-
+
+      - name: Install PHP dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Check Composer security advisories
+        run: composer audit --no-interaction --locked
+
+      - name: Check PSR-12 / Laravel Pint code style
+        run: php vendor/bin/pint --test
+
+      - name: Install Node dependencies & build Vite assets
+        run: |
+          npm ci
+          npm run build
+
+      - name: Prepare environment file
+        run: |
+          cp .env.example .env
+          php artisan key:generate --no-interaction
+
+      - name: Run full test suite (SQLite)
+        run: php artisan test
+
+  mysql-integration:
+    name: MySQL 8.0 Migration & Integration Tests
+    runs-on: ubuntu-latest
+    needs: quality-and-tests
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: secret
+          MYSQL_DATABASE: ruang_temu_bukuv2_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -psecret"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: ruang_temu_bukuv2_test
+      DB_USERNAME: root
+      DB_PASSWORD: secret
+      INITIAL_ADMIN_EMAIL: admin@example.com
+      INITIAL_ADMIN_PASSWORD: InitialAdminStrongPass123!
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: gd, zip, pdo_sqlite, pdo_mysql, mbstring, openssl, curl, dom, xml, fileinfo, bcmath
+          tools: composer:v2
+          coverage: none
+
+      - name: Cache Composer packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.composer/cache/files
+          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-composer-
+
+      - name: Install PHP dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Prepare environment file
+        run: |
+          cp .env.example .env
+          php artisan key:generate --no-interaction
+
+      - name: Run migrations & seeders on MySQL 8.0
+        run: php artisan migrate:fresh --seed --force
+
+      - name: Run MySQL integration test suites
+        run: php artisan test tests/Feature/Auth tests/Feature/Loan tests/Feature/MidtransPaymentTest.php tests/Feature/Security
