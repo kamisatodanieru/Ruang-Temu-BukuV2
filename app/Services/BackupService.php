@@ -1513,11 +1513,30 @@ class BackupService
      */
     private function signManifest(array $manifestPayload, ?string $secret = null): string
     {
-        ksort($manifestPayload);
-        $canonical = (string) json_encode($manifestPayload, JSON_UNESCAPED_SLASHES);
+        $sorted = $this->sortManifestRecursive($manifestPayload);
+        $canonical = (string) json_encode($sorted, JSON_UNESCAPED_SLASHES);
         $key = $secret ?? $this->signingKey();
 
         return hash_hmac('sha256', $canonical, $key);
+    }
+
+    /**
+     * @param  array<mixed>  $data
+     * @return array<mixed>
+     */
+    private function sortManifestRecursive(array $data): array
+    {
+        if (! array_is_list($data)) {
+            ksort($data);
+        }
+
+        foreach ($data as $key => $value) {
+            if (is_array($value)) {
+                $data[$key] = $this->sortManifestRecursive($value);
+            }
+        }
+
+        return $data;
     }
 
     /**

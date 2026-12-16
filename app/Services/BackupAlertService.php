@@ -60,12 +60,33 @@ class BackupAlertService
         }
 
         $webhookUrl = trim((string) config('library.backup.alert_webhook_url', ''));
-        if ($webhookUrl !== '' && filter_var($webhookUrl, FILTER_VALIDATE_URL) !== false) {
+        if ($webhookUrl !== '' && $this->isAllowedWebhookUrl($webhookUrl)) {
             try {
                 Http::timeout(5)->post($webhookUrl, $payload);
             } catch (Throwable) {
                 // Jangan gagalkan proses utama bila webhook eksternal tidak terjangkau
             }
         }
+    }
+
+    private function isAllowedWebhookUrl(string $url): bool
+    {
+        if (filter_var($url, FILTER_VALIDATE_URL) === false) {
+            return false;
+        }
+
+        $parsed = parse_url($url);
+        $scheme = strtolower((string) ($parsed['scheme'] ?? ''));
+        $host = strtolower((string) ($parsed['host'] ?? ''));
+
+        if ($scheme !== 'https' || $host === '' || $host === 'localhost' || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) {
+            return false;
+        }
+
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+        }
+
+        return true;
     }
 }

@@ -525,15 +525,26 @@ class FinePaymentService
             }
 
             if ($isSettled) {
+                $rawCurrency = $payload['currency'] ?? null;
+                if ($rawCurrency !== null && (! is_scalar($rawCurrency) || strtoupper(trim((string) $rawCurrency)) !== 'IDR')) {
+                    Log::warning('Midtrans Webhook: Mata uang transaksi tidak valid', [
+                        'order_id' => $orderId,
+                        'currency' => is_scalar($rawCurrency) ? (string) $rawCurrency : null,
+                    ]);
+
+                    return $payment;
+                }
+
+                $rawGross = is_scalar($payload['gross_amount'] ?? null) ? trim((string) $payload['gross_amount']) : '';
                 if (
-                    ! isset($payload['gross_amount'])
-                    || ! is_numeric($payload['gross_amount'])
-                    || (int) round((float) $payload['gross_amount']) < (int) $payment->gross_amount
+                    $rawGross === ''
+                    || preg_match('/^\d+(?:\.\d{1,2})?$/', $rawGross) !== 1
+                    || (int) floor((float) $rawGross) < (int) $payment->gross_amount
                 ) {
                     Log::warning('Midtrans Webhook: Gross amount tidak valid atau kurang dari tagihan', [
                         'order_id' => $orderId,
                         'expected' => (int) $payment->gross_amount,
-                        'received' => is_scalar($payload['gross_amount'] ?? null) ? (string) $payload['gross_amount'] : null,
+                        'received' => $rawGross !== '' ? $rawGross : null,
                     ]);
 
                     return $payment;
