@@ -66,7 +66,7 @@ class UserInvitationService
             ]);
             $user->role_id = $role->id;
             $user->status = UserStatus::Invited;
-            $user->member_verified_at = now();
+            $user->member_verified_at = null;
             $user->save();
 
             $invitation = new UserInvitation;

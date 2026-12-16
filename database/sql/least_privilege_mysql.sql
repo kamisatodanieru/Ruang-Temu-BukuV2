@@ -192,6 +192,14 @@ GRANT SELECT, DELETE
 GRANT SELECT, DELETE
     ON `ruang_temu_bukuv2`.`users`
     TO 'rtb_archiver'@'localhost';
+GRANT SELECT ON `ruang_temu_bukuv2`.`roles` TO 'rtb_archiver'@'127.0.0.1';
+GRANT SELECT ON `ruang_temu_bukuv2`.`roles` TO 'rtb_archiver'@'localhost';
+GRANT SELECT ON `ruang_temu_bukuv2`.`loans` TO 'rtb_archiver'@'127.0.0.1';
+GRANT SELECT ON `ruang_temu_bukuv2`.`loans` TO 'rtb_archiver'@'localhost';
+GRANT SELECT ON `ruang_temu_bukuv2`.`fines` TO 'rtb_archiver'@'127.0.0.1';
+GRANT SELECT ON `ruang_temu_bukuv2`.`fines` TO 'rtb_archiver'@'localhost';
+GRANT SELECT ON `ruang_temu_bukuv2`.`payments` TO 'rtb_archiver'@'127.0.0.1';
+GRANT SELECT ON `ruang_temu_bukuv2`.`payments` TO 'rtb_archiver'@'localhost';
 
 -- ----------------------------------------------------------------------------
 -- 6. Akun Uji Restore Terisolasi (`app:backup-restore-test`)

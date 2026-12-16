@@ -282,4 +282,45 @@ class MemberKtmVerificationTest extends TestCase
             ->assertRedirect(route('register'))
             ->assertSessionHasErrors('email');
     }
+
+    public function test_admin_cannot_activate_pending_verification_member_via_toggle_and_deactivation_deletes_ktm_file(): void
+    {
+        Storage::fake('local');
+
+        $admin = User::factory()->admin()->create();
+        $member = User::factory()->anggota()->pendingVerification()->create();
+
+        $this->actingAs($member)
+            ->post(route('member.verification.upload'), [
+                'ktm_photo' => UploadedFile::fake()->image('ktm.jpg', 500, 320),
+            ])
+            ->assertRedirect(route('member.verification.show'));
+
+        $ktmPath = $member->fresh()->ktm_photo_path;
+        $this->assertNotNull($ktmPath);
+        Storage::disk('local')->assertExists($ktmPath);
+
+        // Admin tidak boleh mengaktifkan akun pending_verification lewat toggleStatus (Segregation of Duties)
+        $this->actingAs($admin)
+            ->from(route('admin.users.index'))
+            ->patch(route('admin.users.toggle-status', $member))
+            ->assertRedirect(route('admin.users.index'))
+            ->assertSessionHasErrors('user');
+
+        $this->assertSame(UserStatus::PendingVerification, $member->fresh()->status);
+        Storage::disk('local')->assertExists($ktmPath);
+
+        // Jika Admin menonaktifkan akun pending_verification lewat reviewAccess, file KTM privat harus ikut terhapus
+        $this->actingAs($admin)
+            ->post(route('admin.users.review', $member), [
+                'decision' => 'deactivated',
+                'note' => 'Akun ditolak pada tinjauan akses',
+            ])
+            ->assertRedirect(route('admin.users.index'));
+
+        $member->refresh();
+        $this->assertSame(UserStatus::Inactive, $member->status);
+        $this->assertNull($member->ktm_photo_path);
+        Storage::disk('local')->assertMissing($ktmPath);
+    }
 }

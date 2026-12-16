@@ -13,6 +13,7 @@ use App\Support\EmailNormalizer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class AdminApprovalService
@@ -156,6 +157,81 @@ class AdminApprovalService
     }
 
     /**
+     * @throws ValidationException
+     */
+    public function requestDeactivateAdmin(
+        User $maker,
+        User $target,
+        ?string $reason = null,
+        ?Request $request = null,
+    ): AdminApprovalRequest {
+        $cleanReason = $this->cleanText($reason);
+        $ttlHours = max(1, (int) config('library.four_eyes.ttl_hours', 24));
+
+        return DB::transaction(function () use ($maker, $target, $cleanReason, $ttlHours, $request): AdminApprovalRequest {
+            $lockedTarget = User::query()->with('role')->whereKey($target->id)->lockForUpdate()->firstOrFail();
+
+            if (! $lockedTarget->isAdmin() || ! $lockedTarget->isActive() || $lockedTarget->id === $maker->id) {
+                throw ValidationException::withMessages([
+                    'user' => 'Permintaan penonaktifan Four-Eyes hanya berlaku untuk akun Admin aktif lain.',
+                ]);
+            }
+
+            $activeAdmins = User::query()
+                ->whereHas('role', fn ($q) => $q->where('name', RoleName::Admin->value))
+                ->where('status', UserStatus::Active->value)
+                ->lockForUpdate()
+                ->count();
+
+            if ($activeAdmins <= 1) {
+                throw ValidationException::withMessages([
+                    'user' => 'Tidak dapat menonaktifkan satu-satunya akun Admin yang masih aktif.',
+                ]);
+            }
+
+            $borrowedCount = $lockedTarget->borrowedLoans()->lockForUpdate()->count();
+            if ($borrowedCount > 0) {
+                throw ValidationException::withMessages([
+                    'user' => "Tidak dapat menonaktifkan akun {$lockedTarget->name} karena masih memiliki {$borrowedCount} pinjaman buku aktif.",
+                ]);
+            }
+
+            $hasPending = AdminApprovalRequest::query()
+                ->where('action', AdminApprovalAction::DeactivateAdmin->value)
+                ->where('status', AdminApprovalStatus::Pending->value)
+                ->where('target_user_id', $lockedTarget->id)
+                ->where('expires_at', '>', now())
+                ->lockForUpdate()
+                ->exists();
+
+            if ($hasPending) {
+                throw ValidationException::withMessages([
+                    'user' => "Sudah ada pengajuan persetujuan penonaktifan yang masih menunggu untuk {$lockedTarget->name}.",
+                ]);
+            }
+
+            $approval = new AdminApprovalRequest;
+            $approval->action = AdminApprovalAction::DeactivateAdmin;
+            $approval->status = AdminApprovalStatus::Pending;
+            $approval->maker_id = $maker->id;
+            $approval->target_user_id = $lockedTarget->id;
+            $approval->reason = $cleanReason;
+            $approval->expires_at = now()->addHours($ttlHours);
+            $approval->save();
+
+            ActivityLogger::record(
+                action: ActivityLog::ACTION_ADMIN_APPROVAL_REQUESTED,
+                description: "Admin {$maker->email} mengajukan persetujuan Four-Eyes untuk menonaktifkan Admin {$lockedTarget->email}.",
+                subject: $approval,
+                actor: $maker,
+                request: $request,
+            );
+
+            return $approval;
+        });
+    }
+
+    /**
      * @return array{
      *     approval: AdminApprovalRequest,
      *     invitation_handoff: array{
@@ -238,6 +314,55 @@ class AdminApprovalService
                 }
 
                 $this->twoFactorService->resetByAdmin($checker, $target, $request);
+            } elseif ($locked->action === AdminApprovalAction::DeactivateAdmin) {
+                $target = User::query()->with('role')->whereKey($locked->target_user_id)->lockForUpdate()->first();
+                if ($target === null || ! $target->isAdmin() || ! $target->isActive()) {
+                    throw ValidationException::withMessages([
+                        'approval' => 'Akun Admin target tidak ditemukan atau tidak lagi berstatus aktif.',
+                    ]);
+                }
+
+                $activeAdmins = User::query()
+                    ->whereHas('role', fn ($q) => $q->where('name', RoleName::Admin->value))
+                    ->where('status', UserStatus::Active->value)
+                    ->lockForUpdate()
+                    ->count();
+
+                if ($activeAdmins <= 1) {
+                    throw ValidationException::withMessages([
+                        'approval' => 'Tidak dapat menonaktifkan satu-satunya akun Admin yang masih aktif.',
+                    ]);
+                }
+
+                $borrowedCount = $target->borrowedLoans()->lockForUpdate()->count();
+                if ($borrowedCount > 0) {
+                    throw ValidationException::withMessages([
+                        'approval' => "Akun Admin {$target->name} masih memiliki {$borrowedCount} pinjaman aktif.",
+                    ]);
+                }
+
+                $target->status = UserStatus::Inactive;
+                $target->setRememberToken(Str::random(60));
+                if ($locked->reason !== null) {
+                    $target->last_reviewed_at = now();
+                    $target->last_reviewed_by = $checker->id;
+                    $target->last_review_decision = 'deactivated';
+                    $target->last_review_note = mb_substr($locked->reason, 0, 255);
+                }
+                $target->save();
+
+                DB::table('sessions')->where('user_id', $target->id)->delete();
+                DB::table('password_reset_tokens')->where('email', mb_strtolower($target->email))->delete();
+                DB::table('password_recovery_tokens')->where('user_id', $target->id)->delete();
+                DB::table('user_invitations')->where('user_id', $target->id)->delete();
+
+                ActivityLogger::record(
+                    action: 'user.status_changed',
+                    description: "Status akun {$target->email} diubah menjadi inactive melalui persetujuan Four-Eyes.",
+                    subject: $target,
+                    actor: $checker,
+                    request: $request,
+                );
             }
 
             $locked->status = AdminApprovalStatus::Approved;

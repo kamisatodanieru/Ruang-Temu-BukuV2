@@ -17,6 +17,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -200,8 +201,11 @@ class UserController extends Controller
             ->with('success', "Undangan akun {$cancelled->name} berhasil dibatalkan.");
     }
 
-    public function toggleStatus(Request $request, User $user): RedirectResponse
-    {
+    public function toggleStatus(
+        Request $request,
+        User $user,
+        AdminApprovalService $approvalService,
+    ): RedirectResponse {
         Gate::authorize('toggleStatus', $user);
 
         $user->loadMissing('role');
@@ -214,6 +218,19 @@ class UserController extends Controller
             );
         }
 
+        if ($user->isAdmin() && $user->isActive() && $approvalService->requiresFourEyes()) {
+            $approvalService->requestDeactivateAdmin(
+                maker: $request->user(),
+                target: $user,
+                reason: null,
+                request: $request,
+            );
+
+            return redirect()
+                ->route('admin.approvals.index')
+                ->with('status', "Permintaan penonaktifan akun Admin {$user->name} diajukan dan menunggu persetujuan Admin kedua (Four-Eyes).");
+        }
+
         $result = DB::transaction(function () use ($user, $request): array {
             $lockedUser = User::query()->with('role')->whereKey($user->id)->lockForUpdate()->firstOrFail();
 
@@ -223,7 +240,19 @@ class UserController extends Controller
                 ]);
             }
 
+            if ($lockedUser->isPendingVerification()) {
+                throw ValidationException::withMessages([
+                    'user' => 'Akun anggota masih menunggu verifikasi KTM oleh Petugas dan tidak dapat diaktifkan langsung.',
+                ]);
+            }
+
             $newStatus = $lockedUser->isActive() ? UserStatus::Inactive : UserStatus::Active;
+
+            if ($newStatus === UserStatus::Active && $lockedUser->member_verified_at === null) {
+                throw ValidationException::withMessages([
+                    'user' => 'Akun ini belum pernah menyelesaikan aktivasi undangan atau verifikasi KTM, sehingga tidak dapat diaktifkan langsung.',
+                ]);
+            }
 
             if ($newStatus === UserStatus::Inactive) {
                 if ($lockedUser->isAdmin()) {
@@ -259,6 +288,8 @@ class UserController extends Controller
             if ($newStatus === UserStatus::Inactive) {
                 DB::table('sessions')->where('user_id', $lockedUser->id)->delete();
                 DB::table('password_reset_tokens')->where('email', mb_strtolower($lockedUser->email))->delete();
+                DB::table('password_recovery_tokens')->where('user_id', $lockedUser->id)->delete();
+                DB::table('user_invitations')->where('user_id', $lockedUser->id)->delete();
             }
 
             ActivityLogger::record(
@@ -281,8 +312,11 @@ class UserController extends Controller
         return redirect()->route('admin.users.index')->with('success', $message);
     }
 
-    public function reviewAccess(Request $request, User $user): RedirectResponse
-    {
+    public function reviewAccess(
+        Request $request,
+        User $user,
+        AdminApprovalService $approvalService,
+    ): RedirectResponse {
         Gate::authorize('reviewAccess', $user);
 
         $validated = $request->validate([
@@ -309,9 +343,30 @@ class UserController extends Controller
             );
         }
 
-        $targetName = DB::transaction(function () use ($user, $decision, $cleanNote, $request): string {
+        if ($decision === 'deactivated' && $user->isAdmin() && $user->isActive() && $approvalService->requiresFourEyes()) {
+            $approvalService->requestDeactivateAdmin(
+                maker: $request->user(),
+                target: $user,
+                reason: $cleanNote,
+                request: $request,
+            );
+
+            return redirect()
+                ->route('admin.approvals.index')
+                ->with('status', "Permintaan penonaktifan akun Admin {$user->name} dari peninjauan akses diajukan untuk persetujuan Four-Eyes.");
+        }
+
+        $ktmPathToDelete = null;
+
+        $targetName = DB::transaction(function () use ($user, $decision, $cleanNote, $request, &$ktmPathToDelete): string {
             $lockedUser = User::query()->with('role')->whereKey($user->id)->lockForUpdate()->firstOrFail();
             $dormantDays = max(1, (int) config('library.dormant_days', 90));
+
+            if ($lockedUser->isInvited()) {
+                throw ValidationException::withMessages([
+                    'user' => 'Akun berstatus Diundang dikelola melalui menu Batalkan / Buat Ulang Undangan.',
+                ]);
+            }
 
             if ($decision === 'retained' && $lockedUser->isDormant($dormantDays) && ($cleanNote === null || mb_strlen($cleanNote) < 5)) {
                 throw ValidationException::withMessages([
@@ -346,8 +401,15 @@ class UserController extends Controller
                     $lockedUser->setRememberToken(Str::random(60));
                 }
 
+                if ($lockedUser->ktm_photo_path !== null && $lockedUser->ktm_photo_path !== '') {
+                    $ktmPathToDelete = $lockedUser->ktm_photo_path;
+                    $lockedUser->ktm_photo_path = null;
+                }
+
                 DB::table('sessions')->where('user_id', $lockedUser->id)->delete();
                 DB::table('password_reset_tokens')->where('email', mb_strtolower($lockedUser->email))->delete();
+                DB::table('password_recovery_tokens')->where('user_id', $lockedUser->id)->delete();
+                DB::table('user_invitations')->where('user_id', $lockedUser->id)->delete();
             }
 
             $lockedUser->last_reviewed_at = now();
@@ -370,6 +432,10 @@ class UserController extends Controller
 
             return $lockedUser->name;
         });
+
+        if ($ktmPathToDelete !== null && $ktmPathToDelete !== '') {
+            Storage::disk('local')->delete($ktmPathToDelete);
+        }
 
         $decisionText = $decision === 'deactivated' ? 'dinonaktifkan' : 'dipertahankan';
 

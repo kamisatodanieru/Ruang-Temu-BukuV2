@@ -194,6 +194,37 @@ class UserInvitationTest extends TestCase
         $user = User::query()->with('role')->where('email', 'admin.cli@example.com')->firstOrFail();
         $this->assertSame(RoleName::Admin->value, $user->role->name);
         $this->assertSame(UserStatus::Invited, $user->status);
+        $this->assertNull($user->member_verified_at);
         $this->assertDatabaseHas('user_invitations', ['user_id' => $user->id]);
+    }
+
+    public function test_cancelled_invitation_cannot_be_activated_directly_via_toggle_status(): void
+    {
+        $admin = User::factory()->admin()->create();
+
+        $this->actingAs($admin)->post(route('admin.users.store'), [
+            'name' => 'Cancelled Staff',
+            'email' => 'cancelled.staff@example.com',
+            'email_confirmation' => 'cancelled.staff@example.com',
+            'role' => RoleName::Petugas->value,
+        ]);
+
+        $target = User::query()->where('email', 'cancelled.staff@example.com')->firstOrFail();
+        $this->assertNull($target->member_verified_at);
+
+        $this->actingAs($admin)
+            ->delete(route('admin.users.invitation.cancel', $target))
+            ->assertRedirect(route('admin.users.index'));
+
+        $this->assertSame(UserStatus::Inactive, $target->fresh()->status);
+
+        // Admin tidak boleh mengaktifkan akun yang belum pernah menyelesaikan undangan lewat toggleStatus
+        $this->actingAs($admin)
+            ->from(route('admin.users.index'))
+            ->patch(route('admin.users.toggle-status', $target))
+            ->assertRedirect(route('admin.users.index'))
+            ->assertSessionHasErrors('user');
+
+        $this->assertSame(UserStatus::Inactive, $target->fresh()->status);
     }
 }

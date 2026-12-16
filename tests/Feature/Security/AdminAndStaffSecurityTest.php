@@ -5,6 +5,7 @@ namespace Tests\Feature\Security;
 use App\Enums\FineStatus;
 use App\Enums\RoleName;
 use App\Enums\UserStatus;
+use App\Models\AdminApprovalRequest;
 use App\Models\Book;
 use App\Models\Category;
 use App\Models\Fine;
@@ -129,6 +130,7 @@ class AdminAndStaffSecurityTest extends TestCase
         $adminB = User::factory()->admin()->create([
             'remember_token' => 'old-remember-token-admin-b',
         ]);
+        $adminC = User::factory()->admin()->create();
 
         DB::table('sessions')->insert([
             'id' => 'admin-b-active-session',
@@ -144,12 +146,22 @@ class AdminAndStaffSecurityTest extends TestCase
         $unconfirmed->assertRedirect(route('password.confirm'));
         $this->assertSame(UserStatus::Active, $adminB->fresh()->status);
 
-        // Dengan konfirmasi kata sandi terbaru, Admin B dinonaktifkan, sesi dihapus, dan remember_token dirotasi
-        $confirmed = $this->actingAs($adminA)
+        // Dengan konfirmasi kata sandi terbaru saat Admin >= 2, penonaktifan masuk antrean Four-Eyes (Admin B tetap aktif)
+        $queued = $this->actingAs($adminA)
             ->withSession(['auth.password_confirmed_at' => time()])
             ->patch(route('admin.users.toggle-status', $adminB));
-        $confirmed->assertRedirect(route('admin.users.index'));
-        $confirmed->assertSessionHas('success');
+        $queued->assertRedirect(route('admin.approvals.index'));
+        $queued->assertSessionHas('status');
+        $this->assertSame(UserStatus::Active, $adminB->fresh()->status);
+
+        $approval = AdminApprovalRequest::query()->latest('id')->firstOrFail();
+
+        // Admin C (independen) menyetujui -> Admin B dinonaktifkan, sesi dihapus, dan remember_token dirotasi
+        $approved = $this->actingAs($adminC)
+            ->withSession(['auth.password_confirmed_at' => time()])
+            ->patch(route('admin.approvals.approve', $approval));
+        $approved->assertRedirect(route('admin.approvals.index'));
+        $approved->assertSessionHas('success');
 
         $adminB->refresh();
         $this->assertSame(UserStatus::Inactive, $adminB->status);

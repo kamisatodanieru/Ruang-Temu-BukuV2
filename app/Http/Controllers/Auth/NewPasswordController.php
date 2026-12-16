@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\ActivityLogger;
+use App\Support\EmailNormalizer;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -37,7 +38,7 @@ class NewPasswordController extends Controller
     {
         $request->validate([
             'token' => ['required', 'string'],
-            'email' => ['required', 'string', 'email', 'max:150'],
+            'email' => ['required', 'string', 'email', 'max:150', EmailNormalizer::validationRule()],
             'password' => ['required', 'string', 'confirmed', 'min:15', 'max:64', Rules\Password::min(15)->max(64)],
         ], [
             'token.required' => 'Token atur ulang kata sandi tidak valid.',
@@ -50,7 +51,7 @@ class NewPasswordController extends Controller
         ]);
 
         $credentials = [
-            'email' => Str::lower(trim((string) $request->input('email'))),
+            'email' => EmailNormalizer::normalize((string) $request->input('email')),
             'password' => (string) $request->input('password'),
             'password_confirmation' => (string) $request->input('password_confirmation'),
             'token' => (string) $request->input('token'),
@@ -72,8 +73,9 @@ class NewPasswordController extends Controller
                         'remember_token' => Str::random(60),
                     ])->save();
 
-                    // Akhiri seluruh session aktif pengguna untuk mencegah persistensi akses tidak sah
+                    // Akhiri seluruh session aktif pengguna dan hanguskan token pemulihan out-of-band yang masih tertunda
                     DB::table('sessions')->where('user_id', $user->id)->delete();
+                    DB::table('password_recovery_tokens')->where('user_id', $user->id)->delete();
 
                     event(new PasswordReset($user));
 

@@ -198,4 +198,49 @@ class AdminFourEyesApprovalTest extends TestCase
         $this->assertSame(AdminApprovalStatus::Expired, $second->fresh()->status);
         $this->assertDatabaseMissing('users', ['email' => 'expired.admin@example.com']);
     }
+
+    public function test_unilateral_admin_deactivation_is_blocked_in_toggle_and_review_to_prevent_four_eyes_bypass(): void
+    {
+        $adminA = User::factory()->admin()->create(['password' => 'AdminAPass12345!']);
+        $adminB = User::factory()->admin()->create(['password' => 'AdminBPass12345!']);
+
+        $this->actingAs($adminA)
+            ->post(route('password.confirm.store'), ['password' => 'AdminAPass12345!']);
+
+        // Dengan tepat 2 Admin aktif, Admin A tidak boleh menonaktifkan Admin B secara sepihak via toggleStatus atau reviewAccess
+        $this->actingAs($adminA)
+            ->patch(route('admin.users.toggle-status', $adminB))
+            ->assertRedirect(route('admin.approvals.index'));
+        $this->assertSame(UserStatus::Active, $adminB->fresh()->status);
+
+        $approval = AdminApprovalRequest::query()->firstOrFail();
+        $this->assertSame(AdminApprovalAction::DeactivateAdmin, $approval->action);
+        $this->assertSame($adminB->id, $approval->target_user_id);
+
+        // Baik Maker (Admin A) maupun Target (Admin B) tidak boleh menyetujui penonaktifan ini
+        $this->actingAs($adminA)->patch(route('admin.approvals.approve', $approval))->assertForbidden();
+        $this->actingAs($adminB)->patch(route('admin.approvals.approve', $approval))->assertForbidden();
+
+        // Batalkan lalu uji lewat jalur reviewAccess('deactivated') — juga wajib antre Four-Eyes
+        $this->actingAs($adminA)->delete(route('admin.approvals.cancel', $approval));
+        $this->actingAs($adminA)
+            ->post(route('admin.users.review', $adminB), [
+                'decision' => 'deactivated',
+                'note' => 'Uji bypass review',
+            ])
+            ->assertRedirect(route('admin.approvals.index'));
+        $this->assertSame(UserStatus::Active, $adminB->fresh()->status);
+
+        // Bila ada Admin ke-3 (Admin C), persetujuan independen berhasil menonaktifkan Admin B
+        $adminC = User::factory()->admin()->create(['password' => 'AdminCPass12345!']);
+        $secondApproval = AdminApprovalRequest::query()->latest('id')->firstOrFail();
+
+        $this->actingAs($adminC)
+            ->post(route('password.confirm.store'), ['password' => 'AdminCPass12345!']);
+        $this->actingAs($adminC)
+            ->patch(route('admin.approvals.approve', $secondApproval))
+            ->assertRedirect(route('admin.approvals.index'));
+
+        $this->assertSame(UserStatus::Inactive, $adminB->fresh()->status);
+    }
 }

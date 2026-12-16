@@ -78,6 +78,10 @@ class ProfileController extends Controller
                 ])))
                 ->delete();
 
+            DB::table('password_recovery_tokens')
+                ->where('user_id', $user->id)
+                ->delete();
+
             $request->session()->regenerate();
 
             DB::table('sessions')

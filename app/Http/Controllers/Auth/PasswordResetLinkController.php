@@ -5,12 +5,12 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\CaptchaService;
+use App\Support\EmailNormalizer;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Support\Str;
 use Illuminate\Support\Timebox;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Validator as ValidationValidator;
@@ -35,7 +35,7 @@ class PasswordResetLinkController extends Controller
     public function store(Request $request, CaptchaService $captchaService): RedirectResponse
     {
         $rules = [
-            'email' => ['required', 'string', 'email', 'max:150'],
+            'email' => ['required', 'string', 'email', 'max:150', EmailNormalizer::validationRule()],
         ];
 
         $messages = [
@@ -73,7 +73,7 @@ class PasswordResetLinkController extends Controller
             throw (new ValidationException($validator))->redirectTo(route('password.request'));
         }
 
-        $email = Str::lower(trim((string) $request->input('email')));
+        $email = EmailNormalizer::normalize((string) $request->input('email'));
         $timeboxMicroseconds = max(0, (int) config('auth.timing_equalization_ms', 500)) * 1000;
 
         (new Timebox)->call(static function () use ($email): void {

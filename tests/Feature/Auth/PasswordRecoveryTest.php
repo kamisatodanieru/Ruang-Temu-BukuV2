@@ -200,4 +200,62 @@ class PasswordRecoveryTest extends TestCase
             'subject_id' => $admin->id,
         ]);
     }
+
+    public function test_changing_password_or_deactivating_user_revokes_pending_recovery_tokens_and_rejects_unicode_emails(): void
+    {
+        $petugas = User::factory()->petugas()->create();
+        $admin = User::factory()->admin()->create();
+        $member = User::factory()->anggota()->create([
+            'email' => 'revoke.test@example.com',
+            'password' => 'OldPassphrase123!',
+        ]);
+
+        // 1. Terbitkan tautan pemulihan lalu pengguna mengubah sandinya sendiri di Profil -> token lama hangus
+        $this->actingAs($petugas)->post(route('staff.recovery.issue', $member));
+        /** @var array{url: string} $handoff1 */
+        $handoff1 = session('recovery_handoff');
+        $token1 = basename((string) parse_url($handoff1['url'], PHP_URL_PATH));
+        $this->assertDatabaseHas('password_recovery_tokens', ['user_id' => $member->id]);
+
+        $this->actingAs($member)->put(route('profile.update'), [
+            'name' => $member->name,
+            'email' => $member->email,
+            'current_password' => 'OldPassphrase123!',
+            'password' => 'SelfUpdatedPass123!',
+            'password_confirmation' => 'SelfUpdatedPass123!',
+        ])->assertRedirect(route('profile.edit'));
+
+        $this->assertDatabaseCount('password_recovery_tokens', 0);
+        $this->post('/logout');
+        $this->get(route('account.recovery.show', ['token' => $token1]))->assertStatus(410);
+
+        // 2. Terbitkan tautan pemulihan lalu Admin menonaktifkan akun -> token ikut terhapus
+        $this->actingAs($petugas)->post(route('staff.recovery.issue', $member));
+        /** @var array{url: string} $handoff2 */
+        $handoff2 = session('recovery_handoff');
+        $token2 = basename((string) parse_url($handoff2['url'], PHP_URL_PATH));
+        $this->assertDatabaseHas('password_recovery_tokens', ['user_id' => $member->id]);
+
+        $this->actingAs($admin)->patch(route('admin.users.toggle-status', $member));
+        $this->assertDatabaseCount('password_recovery_tokens', 0);
+        $this->post('/logout');
+        $this->get(route('account.recovery.show', ['token' => $token2]))->assertStatus(410);
+
+        // 3. Karakter Unicode ignorable (U+034F) ditolak pada endpoint forgot-password & reset-password
+        $poisonedEmail = "member\u{034F}@example.com";
+        $this->from(route('password.request'))
+            ->post(route('password.email'), ['email' => $poisonedEmail])
+            ->assertRedirect(route('password.request'))
+            ->assertSessionHasErrors('email');
+
+        $this->from(route('password.reset', ['token' => 'dummy-token']))
+            ->post(route('password.store'), [
+                'token' => 'dummy-token',
+                'email' => $poisonedEmail,
+                'password' => 'NewSecurePass123!',
+                'password_confirmation' => 'NewSecurePass123!',
+            ])
+            ->assertRedirect(route('password.reset', ['token' => 'dummy-token']))
+            ->assertSessionHasErrors('email');
+    }
 }
