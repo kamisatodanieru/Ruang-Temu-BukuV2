@@ -9,6 +9,8 @@ use App\Http\Requests\Auth\RegisterRequest;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\ActivityLogger;
+use App\Services\MemberVerificationService;
+use App\Support\EmailNormalizer;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response;
@@ -29,32 +31,39 @@ class RegisteredUserController extends Controller
 
     /**
      * Proses registrasi publik.
-     * Selalu menetapkan role 'anggota' dan status 'active' dari sisi server.
+     * Selalu menetapkan role 'anggota' dan status 'pending_verification' dari sisi server.
      */
-    public function store(RegisterRequest $request): RedirectResponse
+    public function store(RegisterRequest $request, MemberVerificationService $verificationService): RedirectResponse
     {
-        $validated = $request->safe()->only(['name', 'email', 'password']);
+        $validated = $request->safe()->only(['name', 'email', 'identity_number', 'password']);
+        $normalizedEmail = EmailNormalizer::normalize((string) $validated['email']);
+        $normalizedIdentity = $verificationService->normalizeIdentityNumber((string) $validated['identity_number']);
+        $identityHash = $verificationService->hashIdentityNumber($normalizedIdentity);
+        $identityMasked = $verificationService->maskIdentityNumber($normalizedIdentity);
 
         try {
-            $user = DB::transaction(function () use ($validated, $request): User {
+            DB::transaction(function () use ($validated, $normalizedEmail, $identityHash, $identityMasked, $request): User {
                 $anggotaRole = Role::query()->firstOrCreate([
                     'name' => RoleName::Anggota->value,
                 ]);
 
                 $user = new User([
                     'name' => $validated['name'],
-                    'email' => $validated['email'],
+                    'email' => $normalizedEmail,
                     'password' => Hash::make($validated['password']),
                 ]);
 
                 // Ditetapkan secara eksplisit di server, tidak pernah dari input request
                 $user->role_id = $anggotaRole->id;
-                $user->status = UserStatus::Active;
+                $user->status = UserStatus::PendingVerification;
+                $user->identity_hash = $identityHash;
+                $user->identity_masked = $identityMasked;
+                $user->member_verified_at = null;
                 $user->save();
 
                 ActivityLogger::record(
                     action: 'user.registered',
-                    description: "Registrasi akun anggota baru: {$user->email}",
+                    description: "Registrasi akun anggota baru (menunggu verifikasi KTM): {$user->email}",
                     subject: $user,
                     actor: $user,
                     request: $request,
@@ -63,11 +72,17 @@ class RegisteredUserController extends Controller
                 return $user;
             });
         } catch (UniqueConstraintViolationException) {
+            if (User::query()->where('identity_hash', $identityHash)->exists()) {
+                throw ValidationException::withMessages([
+                    'identity_number' => 'Nomor KTM / identitas sudah terdaftar pada akun lain.',
+                ]);
+            }
+
             throw ValidationException::withMessages([
                 'email' => 'Alamat email sudah terdaftar.',
             ]);
         }
 
-        return redirect()->route('login')->with('status', 'Registrasi berhasil! Silakan masuk menggunakan akun baru Anda.');
+        return redirect()->route('login')->with('status', 'Registrasi berhasil! Silakan masuk untuk mengunggah foto KTM dan menyelesaikan verifikasi keanggotaan.');
     }
 }

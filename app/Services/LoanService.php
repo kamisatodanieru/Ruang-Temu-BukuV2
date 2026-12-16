@@ -35,6 +35,12 @@ class LoanService
                 ]);
             }
 
+            if (! $lockedMember->isVerifiedMember()) {
+                throw ValidationException::withMessages([
+                    'loan' => 'Akun Anda belum terverifikasi. Unggah foto KTM dan tunggu verifikasi Petugas sebelum meminjam.',
+                ]);
+            }
+
             if ($lockedBook === null || $lockedBook->trashed()) {
                 throw ValidationException::withMessages([
                     'loan' => 'Buku tidak ditemukan atau sudah tidak tersedia di katalog.',
@@ -135,10 +141,16 @@ class LoanService
             $lockedMember = User::query()->whereKey($lockedLoan->member_id)->lockForUpdate()->firstOrFail();
             $lockedBook = Book::query()->withTrashed()->whereKey($lockedLoan->book_id)->lockForUpdate()->first();
 
-            // 3. Pastikan akun anggota masih active
+            // 3. Pastikan akun anggota masih active dan sudah terverifikasi
             if (! $lockedMember->isActive()) {
                 throw ValidationException::withMessages([
                     'loan' => 'Persetujuan ditolak karena akun anggota saat ini berstatus nonaktif.',
+                ]);
+            }
+
+            if (! $lockedMember->isVerifiedMember()) {
+                throw ValidationException::withMessages([
+                    'loan' => 'Persetujuan ditolak karena akun anggota belum terverifikasi.',
                 ]);
             }
 

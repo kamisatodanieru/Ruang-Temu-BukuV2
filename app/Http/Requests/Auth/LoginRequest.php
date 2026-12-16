@@ -6,6 +6,7 @@ use App\Models\ActivityLog;
 use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\CaptchaService;
+use App\Support\EmailNormalizer;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
@@ -100,7 +101,7 @@ class LoginRequest extends FormRequest
     public function rules(): array
     {
         $rules = [
-            'email' => ['required', 'string', 'email', 'max:150'],
+            'email' => ['required', 'string', 'email', 'max:150', EmailNormalizer::validationRule()],
             'password' => ['required', 'string', 'max:64'],
         ];
 
@@ -164,7 +165,7 @@ class LoginRequest extends FormRequest
     {
         $this->ensureIsNotRateLimited();
 
-        $email = Str::lower((string) $this->string('email'));
+        $email = EmailNormalizer::normalize((string) $this->string('email'));
         $password = (string) $this->string('password');
         $timeboxMicroseconds = max(0, (int) config('auth.timing_equalization_ms', 500)) * 1000;
 
@@ -187,7 +188,7 @@ class LoginRequest extends FormRequest
                 );
             }
 
-            if (! $candidate->isActive()) {
+            if (! $candidate->canAuthenticate()) {
                 $this->recordFailedAttempt(
                     email: $email,
                     reason: 'akun tidak aktif',
@@ -393,7 +394,7 @@ class LoginRequest extends FormRequest
             return;
         }
 
-        $email = Str::lower((string) $this->string('email'));
+        $email = EmailNormalizer::normalize((string) $this->string('email'));
 
         $this->logFailedLogin($email, $reason);
     }
@@ -422,7 +423,7 @@ class LoginRequest extends FormRequest
 
     public function throttleKey(): string
     {
-        return Str::transliterate(Str::lower($this->input('email', '')).'|'.$this->ip());
+        return Str::transliterate(EmailNormalizer::normalize((string) $this->input('email', '')).'|'.$this->ip());
     }
 
     public function lockoutKey(): string
@@ -447,7 +448,7 @@ class LoginRequest extends FormRequest
 
     public function globalEmailThrottleKey(): string
     {
-        return 'login-email|'.Str::transliterate(Str::lower((string) $this->input('email', '')));
+        return 'login-email|'.Str::transliterate(EmailNormalizer::normalize((string) $this->input('email', '')));
     }
 
     public function globalEmailLockoutKey(): string
@@ -459,7 +460,7 @@ class LoginRequest extends FormRequest
     {
         return 'login-known-ip|'.hash_hmac(
             'sha256',
-            Str::lower((string) $this->input('email', '')).'|'.$this->ip(),
+            EmailNormalizer::normalize((string) $this->input('email', '')).'|'.$this->ip(),
             (string) config('app.key', 'rtb-fallback-key'),
         );
     }

@@ -17,10 +17,12 @@ use App\Http\Controllers\Auth\TwoFactorChallengeController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Member\LoanController as MemberLoanController;
+use App\Http\Controllers\Member\VerificationController as MemberVerificationController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ProfileTwoFactorController;
 use App\Http\Controllers\Staff\LoanController as StaffLoanController;
+use App\Http\Controllers\Staff\MemberVerificationController as StaffMemberVerificationController;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 
@@ -45,7 +47,7 @@ Route::middleware('guest')->group(function () {
         ->name('captcha.image');
 
     Route::get('register', [RegisteredUserController::class, 'create'])->name('register');
-    Route::post('register', [RegisteredUserController::class, 'store'])->middleware('throttle:10,1');
+    Route::post('register', [RegisteredUserController::class, 'store'])->middleware('throttle:5,15,register');
 
     Route::get('login', [AuthenticatedSessionController::class, 'create'])->name('login');
     Route::post('login', [AuthenticatedSessionController::class, 'store'])->middleware('throttle:30,1');
@@ -109,8 +111,19 @@ Route::middleware(['auth', 'active', 'two_factor.enrolled'])->group(function () 
                 ->name('recovery-codes.regenerate');
         });
 
-    // Route Peminjaman khusus Anggota
+    // Verifikasi KTM khusus Anggota belum terverifikasi
     Route::middleware('role:anggota')
+        ->prefix('member-verification')
+        ->name('member.verification.')
+        ->group(function () {
+            Route::get('/', [MemberVerificationController::class, 'show'])->name('show');
+            Route::post('ktm', [MemberVerificationController::class, 'upload'])
+                ->middleware('throttle:5,15,ktm-upload')
+                ->name('upload');
+        });
+
+    // Route Peminjaman khusus Anggota terverifikasi
+    Route::middleware(['role:anggota', 'member.verified'])
         ->prefix('my-loans')
         ->name('member.loans.')
         ->group(function () {
@@ -121,13 +134,13 @@ Route::middleware(['auth', 'active', 'two_factor.enrolled'])->group(function () 
             Route::patch('{loan}/request-return', [MemberLoanController::class, 'requestReturn'])->middleware('throttle:20,1')->name('request-return');
         });
 
-    // Route Pembayaran Denda via Midtrans khusus Anggota
-    Route::middleware('role:anggota')
+    // Route Pembayaran Denda via Midtrans khusus Anggota terverifikasi
+    Route::middleware(['role:anggota', 'member.verified'])
         ->post('fines/{fine}/pay', [PaymentController::class, 'payFine'])
         ->middleware('throttle:10,1')
         ->name('member.fines.pay');
 
-    // Route Pelayanan Peminjaman khusus Petugas (Segregation of Duties: Admin tidak memproses sirkulasi harian)
+    // Route Pelayanan Peminjaman & Verifikasi Anggota khusus Petugas (Segregation of Duties: Admin tidak memproses sirkulasi harian)
     Route::middleware('role:petugas')
         ->prefix('loans')
         ->name('staff.loans.')
@@ -143,6 +156,22 @@ Route::middleware(['auth', 'active', 'two_factor.enrolled'])->group(function () 
             Route::patch('{loan}/return', [StaffLoanController::class, 'returnBook'])
                 ->middleware('throttle:30,1')
                 ->name('return');
+        });
+
+    Route::middleware('role:petugas')
+        ->prefix('staff/member-verifications')
+        ->name('staff.verifications.')
+        ->group(function () {
+            Route::get('/', [StaffMemberVerificationController::class, 'index'])->name('index');
+            Route::get('{user}/ktm', [StaffMemberVerificationController::class, 'showKtm'])
+                ->middleware('throttle:30,1')
+                ->name('ktm');
+            Route::patch('{user}/approve', [StaffMemberVerificationController::class, 'approve'])
+                ->middleware('throttle:30,1')
+                ->name('approve');
+            Route::patch('{user}/reject', [StaffMemberVerificationController::class, 'reject'])
+                ->middleware('throttle:30,1')
+                ->name('reject');
         });
 
     // Route Administrasi khusus Admin

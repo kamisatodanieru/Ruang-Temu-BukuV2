@@ -133,6 +133,7 @@ class SecurityRegressionTest extends TestCase
         $this->post(route('register'), [
             'name' => 'Anggota Baru',
             'email' => 'anggota@example.com',
+            'identity_number' => '2301010077',
             'password' => $plainPassword,
             'password_confirmation' => $plainPassword,
         ]);

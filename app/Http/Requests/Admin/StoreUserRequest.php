@@ -4,6 +4,7 @@ namespace App\Http\Requests\Admin;
 
 use App\Enums\RoleName;
 use App\Models\User;
+use App\Support\EmailNormalizer;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
@@ -22,7 +23,7 @@ class StoreUserRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:150'],
-            'email' => ['required', 'string', 'lowercase', 'email', 'max:150', Rule::unique(User::class, 'email')],
+            'email' => ['required', 'string', 'lowercase', 'email', 'max:150', EmailNormalizer::validationRule(), Rule::unique(User::class, 'email')],
             'role' => ['required', 'string', Rule::in([RoleName::Admin->value, RoleName::Petugas->value, RoleName::Anggota->value])],
             'password' => ['required', 'string', 'confirmed', 'min:15', 'max:64', Password::min(15)->max(64)],
             'current_password' => ['required_if:role,'.RoleName::Admin->value, 'nullable', 'string', 'current_password:web'],

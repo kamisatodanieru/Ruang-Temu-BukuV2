@@ -34,3 +34,10 @@ $schedule->command('app:expire-pending-loans')
     ->everyFifteenMinutes()
     ->withoutOverlapping()
     ->name('library-expire-pending-loans');
+
+// Pembersihan Akun Anggota Belum Terverifikasi Usang (> 7 hari) beserta Foto KTM Privatnya
+$schedule->command('app:prune-unverified-members')
+    ->dailyAt('03:30')
+    ->timezone($tz)
+    ->withoutOverlapping()
+    ->name('library-prune-unverified-members');

@@ -4,6 +4,8 @@ namespace App\Http\Requests\Auth;
 
 use App\Models\User;
 use App\Services\CaptchaService;
+use App\Services\MemberVerificationService;
+use App\Support\EmailNormalizer;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
@@ -23,7 +25,8 @@ class RegisterRequest extends FormRequest
     {
         $rules = [
             'name' => ['required', 'string', 'max:150'],
-            'email' => ['required', 'string', 'lowercase', 'email', 'max:150', Rule::unique(User::class, 'email')],
+            'email' => ['required', 'string', 'lowercase', 'email', 'max:150', EmailNormalizer::validationRule(), Rule::unique(User::class, 'email')],
+            'identity_number' => ['required', 'string', 'min:5', 'max:32', 'regex:/^[A-Za-z0-9\s-]+$/'],
             'password' => ['required', 'string', 'confirmed', 'min:15', 'max:64', Password::min(15)->max(64)],
         ];
 
@@ -46,6 +49,10 @@ class RegisterRequest extends FormRequest
             'email.required' => 'Alamat email wajib diisi.',
             'email.email' => 'Format alamat email tidak valid.',
             'email.unique' => 'Alamat email sudah terdaftar.',
+            'identity_number.required' => 'Nomor KTM / identitas wajib diisi.',
+            'identity_number.min' => 'Nomor KTM / identitas minimal 5 karakter.',
+            'identity_number.max' => 'Nomor KTM / identitas maksimal 32 karakter.',
+            'identity_number.regex' => 'Nomor KTM / identitas hanya boleh berisi huruf, angka, spasi, atau tanda hubung.',
             'password.required' => 'Kata sandi wajib diisi.',
             'password.confirmed' => 'Konfirmasi kata sandi tidak cocok.',
             'password.min' => 'Kata sandi minimal 15 karakter.',
@@ -61,6 +68,20 @@ class RegisterRequest extends FormRequest
     {
         return [
             function (Validator $validator): void {
+                if (! $validator->errors()->has('identity_number')) {
+                    $verificationService = app(MemberVerificationService::class);
+                    $normalizedIdentity = $verificationService->normalizeIdentityNumber((string) $this->input('identity_number', ''));
+
+                    if (strlen($normalizedIdentity) < 5) {
+                        $validator->errors()->add('identity_number', 'Nomor KTM / identitas minimal 5 karakter alfanumerik.');
+                    } else {
+                        $identityHash = $verificationService->hashIdentityNumber($normalizedIdentity);
+                        if (User::query()->where('identity_hash', $identityHash)->exists()) {
+                            $validator->errors()->add('identity_number', 'Nomor KTM / identitas sudah terdaftar pada akun lain.');
+                        }
+                    }
+                }
+
                 if (! (bool) config('captcha.enabled', true)) {
                     return;
                 }

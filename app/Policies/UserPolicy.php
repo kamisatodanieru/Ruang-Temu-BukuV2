@@ -70,4 +70,20 @@ class UserPolicy
     {
         return $actor->isAdmin() && $actor->id !== $target->id;
     }
+
+    /**
+     * Hanya Petugas yang berwenang memverifikasi atau menolak pendaftaran KTM Anggota.
+     */
+    public function verifyMember(User $actor, User $target): bool
+    {
+        return $actor->isPetugas() && $target->isAnggota();
+    }
+
+    /**
+     * Hanya Petugas yang berwenang melihat foto KTM privat milik Anggota menunggu verifikasi.
+     */
+    public function viewKtmPhoto(User $actor, User $target): bool
+    {
+        return $actor->isPetugas() && $target->isAnggota();
+    }
 }

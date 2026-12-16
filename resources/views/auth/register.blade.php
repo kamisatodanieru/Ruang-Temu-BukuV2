@@ -26,6 +26,17 @@
         </div>
 
         <div>
+            <label for="identity_number" class="block text-xs font-semibold uppercase tracking-wider text-slate-600">Nomor KTM / Identitas</label>
+            <input id="identity_number" name="identity_number" type="text" value="{{ old('identity_number') }}" minlength="5" maxlength="32" required autocomplete="off"
+                   placeholder="Contoh: 2301010045"
+                   class="mt-1.5 block w-full rounded-xl border bg-slate-50/50 px-3.5 py-2.5 text-sm shadow-sm {{ $errors->has('identity_number') ? 'border-rose-500' : 'border-slate-300' }}">
+            <p class="mt-1 text-xs text-slate-500">Digunakan untuk mencocokkan foto KTM dan mencegah pendaftaran ganda.</p>
+            @error('identity_number')
+                <p class="mt-1.5 text-xs text-rose-600">{{ $message }}</p>
+            @enderror
+        </div>
+
+        <div>
             <label for="password" class="block text-xs font-semibold uppercase tracking-wider text-slate-600">Kata Sandi</label>
             <div class="relative mt-1.5">
                 <input id="password" name="password" type="password" minlength="15" maxlength="64" required autocomplete="new-password"

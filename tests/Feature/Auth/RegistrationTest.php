@@ -33,6 +33,7 @@ class RegistrationTest extends TestCase
         $response = $this->post(route('register'), [
             'name' => 'Budi Santoso',
             'email' => 'budi@example.com',
+            'identity_number' => '2301010001',
             'password' => 'SecretPassphrase123!',
             'password_confirmation' => 'SecretPassphrase123!',
         ]);
@@ -44,7 +45,10 @@ class RegistrationTest extends TestCase
         $user = User::query()->with('role')->where('email', 'budi@example.com')->firstOrFail();
 
         $this->assertSame(RoleName::Anggota->value, $user->role->name);
-        $this->assertSame(UserStatus::Active, $user->status);
+        $this->assertSame(UserStatus::PendingVerification, $user->status);
+        $this->assertNull($user->member_verified_at);
+        $this->assertNotNull($user->identity_hash);
+        $this->assertSame('2301****01', $user->identity_masked);
         $this->assertNotSame('SecretPassphrase123!', $user->password);
         $this->assertStringStartsWith('$2y$', $user->password);
         $this->assertTrue(Hash::check('SecretPassphrase123!', $user->password));
@@ -62,6 +66,7 @@ class RegistrationTest extends TestCase
         $resShort = $this->from(route('register'))->post(route('register'), [
             'name' => 'User Pendek',
             'email' => 'short@example.com',
+            'identity_number' => '2301010002',
             'password' => $shortPassword,
             'password_confirmation' => $shortPassword,
         ]);
@@ -74,6 +79,7 @@ class RegistrationTest extends TestCase
         $resLong = $this->from(route('register'))->post(route('register'), [
             'name' => 'User Panjang',
             'email' => 'long@example.com',
+            'identity_number' => '2301010003',
             'password' => $longPassword,
             'password_confirmation' => $longPassword,
         ]);
@@ -86,6 +92,7 @@ class RegistrationTest extends TestCase
         $resMin = $this->post(route('register'), [
             'name' => 'User Batas Bawah',
             'email' => 'min15@example.com',
+            'identity_number' => '2301010004',
             'password' => $minBoundaryPassword,
             'password_confirmation' => $minBoundaryPassword,
         ]);
@@ -97,6 +104,7 @@ class RegistrationTest extends TestCase
         $resMax = $this->post(route('register'), [
             'name' => 'User Batas Atas',
             'email' => 'max64@example.com',
+            'identity_number' => '2301010005',
             'password' => $maxBoundaryPassword,
             'password_confirmation' => $maxBoundaryPassword,
         ]);
@@ -111,6 +119,7 @@ class RegistrationTest extends TestCase
         $this->post(route('register'), [
             'name' => 'Anggota Satu',
             'email' => 'satu@example.com',
+            'identity_number' => '2301010006',
             'password' => $samePassphrase,
             'password_confirmation' => $samePassphrase,
         ]);
@@ -118,6 +127,7 @@ class RegistrationTest extends TestCase
         $this->post(route('register'), [
             'name' => 'Anggota Dua',
             'email' => 'dua@example.com',
+            'identity_number' => '2301010007',
             'password' => $samePassphrase,
             'password_confirmation' => $samePassphrase,
         ]);
@@ -139,6 +149,7 @@ class RegistrationTest extends TestCase
         $response = $this->from(route('register'))->post(route('register'), [
             'name' => 'Pengguna Kedua',
             'email' => 'duplikat@example.com',
+            'identity_number' => '2301010008',
             'password' => 'SecretPassphrase123!',
             'password_confirmation' => 'SecretPassphrase123!',
         ]);
@@ -155,6 +166,7 @@ class RegistrationTest extends TestCase
         $response = $this->post(route('register'), [
             'name' => 'Attacker User',
             'email' => 'attacker@example.com',
+            'identity_number' => '2301010009',
             'password' => 'SecretPassphrase123!',
             'password_confirmation' => 'SecretPassphrase123!',
             'role' => RoleName::Admin->value,
@@ -170,7 +182,7 @@ class RegistrationTest extends TestCase
 
         $this->assertSame(RoleName::Anggota->value, $user->role->name);
         $this->assertNotSame($adminRole?->id, $user->role_id);
-        $this->assertSame(UserStatus::Active, $user->status);
+        $this->assertSame(UserStatus::PendingVerification, $user->status);
     }
 
     public function test_sql_injection_and_xss_payload_in_registration_is_treated_as_plain_escaped_data(): void
@@ -180,6 +192,7 @@ class RegistrationTest extends TestCase
         $response = $this->post(route('register'), [
             'name' => $payloadName,
             'email' => 'securitytest@example.com',
+            'identity_number' => '2301010010',
             'password' => 'SecretPassphrase123!',
             'password_confirmation' => 'SecretPassphrase123!',
         ]);

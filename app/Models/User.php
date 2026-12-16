@@ -39,6 +39,8 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'identity_hash',
+        'ktm_photo_path',
     ];
 
     /**
@@ -54,6 +56,9 @@ class User extends Authenticatable
             'last_login_at' => 'datetime',
             'last_reviewed_at' => 'datetime',
             'two_factor_enabled_at' => 'datetime',
+            'ktm_uploaded_at' => 'datetime',
+            'member_verified_at' => 'datetime',
+            'verification_rejected_at' => 'datetime',
         ];
     }
 
@@ -65,6 +70,16 @@ class User extends Authenticatable
     public function lastReviewer(): BelongsTo
     {
         return $this->belongsTo(self::class, 'last_reviewed_by');
+    }
+
+    public function memberVerifier(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'member_verified_by');
+    }
+
+    public function verificationRejector(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'verification_rejected_by');
     }
 
     public function activityLogs(): HasMany
@@ -156,6 +171,38 @@ class User extends Authenticatable
     public function isActive(): bool
     {
         return $this->status === UserStatus::Active;
+    }
+
+    public function isPendingVerification(): bool
+    {
+        return $this->status === UserStatus::PendingVerification;
+    }
+
+    public function isInvited(): bool
+    {
+        return $this->status === UserStatus::Invited;
+    }
+
+    public function canAuthenticate(): bool
+    {
+        return $this->status === UserStatus::Active
+            || ($this->isAnggota() && $this->status === UserStatus::PendingVerification);
+    }
+
+    public function isVerifiedMember(): bool
+    {
+        return ! $this->isAnggota()
+            || ($this->isActive() && $this->member_verified_at !== null);
+    }
+
+    public function requiresMemberVerification(): bool
+    {
+        return $this->isAnggota() && ! $this->isVerifiedMember();
+    }
+
+    public function hasPendingKtmReview(): bool
+    {
+        return $this->isPendingVerification() && $this->ktm_photo_path !== null;
     }
 
     public function hasRole(RoleName|string ...$roles): bool

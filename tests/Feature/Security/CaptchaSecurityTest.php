@@ -182,6 +182,7 @@ class CaptchaSecurityTest extends TestCase
             ->post(route('register'), [
                 'name' => 'Anggota Uji',
                 'email' => 'uji.register@example.com',
+                'identity_number' => '2301010099',
                 'password' => 'RegisterSecret12345!',
                 'password_confirmation' => 'RegisterSecret12345!',
                 'captcha' => $loginCode,
@@ -195,6 +196,7 @@ class CaptchaSecurityTest extends TestCase
             ->post(route('register'), [
                 'name' => 'Anggota Uji',
                 'email' => 'uji.register@example.com',
+                'identity_number' => '2301010099',
                 'password' => 'pendek',
                 'password_confirmation' => 'pendek',
                 'captcha' => $regCode1,
@@ -206,6 +208,7 @@ class CaptchaSecurityTest extends TestCase
             ->post(route('register'), [
                 'name' => 'Anggota Uji',
                 'email' => 'uji.register@example.com',
+                'identity_number' => '2301010099',
                 'password' => 'RegisterSecret12345!',
                 'password_confirmation' => 'RegisterSecret12345!',
                 'captcha' => $regCode1,
@@ -218,6 +221,7 @@ class CaptchaSecurityTest extends TestCase
         $this->post(route('register'), [
             'name' => 'Anggota Uji',
             'email' => 'uji.register@example.com',
+            'identity_number' => '2301010099',
             'password' => 'RegisterSecret12345!',
             'password_confirmation' => 'RegisterSecret12345!',
             'captcha' => $regCode2,

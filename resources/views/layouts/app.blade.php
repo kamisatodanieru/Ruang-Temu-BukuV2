@@ -421,6 +421,7 @@
                     @php
                         $isLoanRet = request()->routeIs('staff.loans.*') && in_array(request('status'), ['returns', 'return_pending'], true);
                         $isLoanReq = request()->routeIs('staff.loans.*') && ! $isLoanRet;
+                        $isMemberVerify = request()->routeIs('staff.verifications.*');
                     @endphp
                     <a href="{{ route('staff.loans.index') }}"
                        class="group relative flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 {{ $isLoanReq ? 'bg-white/[0.11] text-white shadow-sm' : 'text-stone-300/90 hover:bg-white/[0.06] hover:text-white' }}">
@@ -441,6 +442,16 @@
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3" />
                         </svg>
                         <span>Pengembalian</span>
+                    </a>
+                    <a href="{{ route('staff.verifications.index') }}"
+                       class="group relative flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 {{ $isMemberVerify ? 'bg-white/[0.11] text-white shadow-sm' : 'text-stone-300/90 hover:bg-white/[0.06] hover:text-white' }}">
+                        @if ($isMemberVerify)
+                            <span class="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-amber-400"></span>
+                        @endif
+                        <svg class="w-4 h-4 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5 {{ $isMemberVerify ? 'text-amber-300' : 'text-stone-400 group-hover:text-stone-200' }}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M15 9h3.75M15 12h3.75M15 15h3.75M4.5 19.5h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5zm6-10.125a1.875 1.875 0 11-3.75 0 1.875 1.875 0 013.75 0zm1.294 6.336a6.721 6.721 0 01-3.17.789 6.721 6.721 0 01-3.168-.789 3.376 3.376 0 016.338 0z" />
+                        </svg>
+                        <span>Verifikasi KTM</span>
                     </a>
                 @endif
 
@@ -703,6 +714,32 @@
                         <button type="button" data-action="dismiss-alert" class="text-rose-600/70 hover:text-rose-900 p-1 rounded-lg transition" aria-label="Tutup pesan">
                             &times;
                         </button>
+                    </div>
+                @endif
+
+                @if ($authUser && $authUser->requiresMemberVerification())
+                    <div role="alert" class="mb-6 rounded-2xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+                        <div class="flex items-start sm:items-center gap-3">
+                            <svg class="w-5 h-5 text-amber-600 shrink-0 mt-0.5 sm:mt-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 9h3.75M15 12h3.75M15 15h3.75M4.5 19.5h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z" />
+                            </svg>
+                            <div>
+                                <p class="font-semibold">Verifikasi KTM Anggota Diperlukan</p>
+                                <p class="text-xs text-amber-800 mt-0.5">
+                                    @if ($authUser->hasPendingKtmReview())
+                                        Foto KTM Anda sedang ditinjau oleh Petugas. Peminjaman buku akan terbuka setelah disetujui.
+                                    @else
+                                        Unggah foto KTM Anda untuk mengaktifkan hak peminjaman buku perpustakaan.
+                                    @endif
+                                </p>
+                            </div>
+                        </div>
+                        @unless (request()->routeIs('member.verification.*'))
+                            <a href="{{ route('member.verification.show') }}"
+                               class="px-3.5 py-2 rounded-xl text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 shadow-sm whitespace-nowrap transition">
+                                {{ $authUser->hasPendingKtmReview() ? 'Lihat Status' : 'Unggah KTM' }}
+                            </a>
+                        @endunless
                     </div>
                 @endif
 

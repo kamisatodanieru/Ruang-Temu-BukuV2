@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Models\User;
+use App\Support\EmailNormalizer;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
@@ -39,6 +40,7 @@ class ProfileUpdateRequest extends FormRequest
             'lowercase',
             'email',
             'max:150',
+            EmailNormalizer::validationRule(),
         ];
 
         if ($canCheckEmailUniqueness) {

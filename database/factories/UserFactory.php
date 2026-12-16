@@ -33,6 +33,7 @@ class UserFactory extends Factory
             'email' => fake()->unique()->safeEmail(),
             'password' => static::$password ??= Hash::make('PasswordAman12345!'),
             'status' => UserStatus::Active,
+            'member_verified_at' => now(),
             'remember_token' => Str::random(10),
         ];
     }
@@ -62,6 +63,22 @@ class UserFactory extends Factory
     {
         return $this->state(fn (array $attributes) => [
             'status' => UserStatus::Inactive,
+        ]);
+    }
+
+    public function pendingVerification(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'status' => UserStatus::PendingVerification,
+            'member_verified_at' => null,
+        ]);
+    }
+
+    public function invited(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'status' => UserStatus::Invited,
+            'member_verified_at' => null,
         ]);
     }
 }

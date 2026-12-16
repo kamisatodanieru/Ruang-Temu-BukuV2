@@ -27,6 +27,16 @@ class ActivityLog extends Model
 
     public const ACTION_2FA_RESET_BY_ADMIN = 'auth.2fa_reset_by_admin';
 
+    public const ACTION_MEMBER_KTM_UPLOADED = 'member.ktm_uploaded';
+
+    public const ACTION_MEMBER_KTM_VIEWED = 'member.ktm_viewed';
+
+    public const ACTION_MEMBER_VERIFIED = 'member.verified';
+
+    public const ACTION_MEMBER_VERIFICATION_REJECTED = 'member.verification_rejected';
+
+    public const ACTION_MEMBER_UNVERIFIED_PRUNED = 'member.unverified_pruned';
+
     protected $fillable = [
         'user_id',
         'action',

@@ -20,6 +20,13 @@ return [
 
     'dormant_days' => max(1, (int) env('LIBRARY_DORMANT_DAYS', 90)),
 
+    'member_verification' => [
+        'max_upload_attempts' => max(1, (int) env('MEMBER_KTM_MAX_UPLOAD_ATTEMPTS', 3)),
+        'prune_days' => max(1, (int) env('MEMBER_UNVERIFIED_PRUNE_DAYS', 7)),
+        'identity_key' => env('MEMBER_IDENTITY_HMAC_KEY', ''),
+        'pruner_db_connection' => env('MEMBER_PRUNER_DB_CONNECTION', ''),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Kebijakan Backup & Pemulihan Sistem (ISO/IEC 27001 A.8.13 & NIST CP-9)
