@@ -9,6 +9,7 @@ use App\Models\Category;
 use App\Models\Loan;
 use App\Models\User;
 use App\Services\LoanService;
+use App\Services\MemberVerificationService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -322,5 +323,29 @@ class MemberKtmVerificationTest extends TestCase
         $this->assertSame(UserStatus::Inactive, $member->status);
         $this->assertNull($member->ktm_photo_path);
         Storage::disk('local')->assertMissing($ktmPath);
+    }
+
+    public function test_prune_unverified_members_deletes_only_stale_unverified_members_and_preserves_verified_ones(): void
+    {
+        Storage::fake('local');
+
+        $stale = User::factory()->anggota()->pendingVerification()->create([
+            'created_at' => now()->subDays(10),
+        ]);
+        $staleKtm = 'ktm/stale-member.jpg';
+        Storage::disk('local')->put($staleKtm, 'stale-bytes');
+        $stale->ktm_photo_path = $staleKtm;
+        $stale->save();
+
+        $verified = User::factory()->anggota()->create([
+            'created_at' => now()->subDays(10),
+        ]);
+
+        $deleted = app(MemberVerificationService::class)->pruneUnverifiedMembers(7);
+
+        $this->assertSame(1, $deleted);
+        $this->assertDatabaseMissing('users', ['id' => $stale->id]);
+        Storage::disk('local')->assertMissing($staleKtm);
+        $this->assertDatabaseHas('users', ['id' => $verified->id]);
     }
 }

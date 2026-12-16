@@ -255,7 +255,7 @@ class MemberVerificationService
         $connectionName = (string) config('library.member_verification.pruner_db_connection', '');
         $connection = $connectionName !== '' ? $connectionName : null;
 
-        $staleMembers = User::on($connection)
+        $staleIds = User::on($connection)
             ->whereHas('role', fn ($q) => $q->where('name', RoleName::Anggota->value))
             ->where('status', UserStatus::PendingVerification->value)
             ->whereNull('member_verified_at')
@@ -263,16 +263,47 @@ class MemberVerificationService
             ->doesntHave('loans')
             ->doesntHave('fines')
             ->doesntHave('payments')
-            ->get();
+            ->pluck('id');
 
         $deletedCount = 0;
 
-        foreach ($staleMembers as $staleMember) {
-            if ($staleMember->ktm_photo_path !== null && $staleMember->ktm_photo_path !== '') {
-                Storage::disk('local')->delete($staleMember->ktm_photo_path);
+        foreach ($staleIds as $staleId) {
+            // Re-lock and re-verify invariants inside a transaction so concurrent approveMember()/uploadKtmPhoto() cannot be overwritten.
+            $deletedKtmPath = DB::connection($connection)->transaction(function () use ($connection, $staleId, $cutoff): ?string {
+                $lockedMember = User::on($connection)
+                    ->with('role')
+                    ->whereKey($staleId)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (
+                    $lockedMember === null
+                    || ! $lockedMember->isAnggota()
+                    || ! $lockedMember->isPendingVerification()
+                    || $lockedMember->member_verified_at !== null
+                    || $lockedMember->created_at === null
+                    || $lockedMember->created_at->gt($cutoff)
+                    || $lockedMember->loans()->exists()
+                    || $lockedMember->fines()->exists()
+                    || $lockedMember->payments()->exists()
+                ) {
+                    return null;
+                }
+
+                $ktmPath = $lockedMember->ktm_photo_path;
+                $lockedMember->delete();
+
+                return is_string($ktmPath) ? $ktmPath : '';
+            });
+
+            if ($deletedKtmPath === null) {
+                continue;
             }
 
-            $staleMember->delete();
+            if ($deletedKtmPath !== '') {
+                Storage::disk('local')->delete($deletedKtmPath);
+            }
+
             $deletedCount++;
         }
 

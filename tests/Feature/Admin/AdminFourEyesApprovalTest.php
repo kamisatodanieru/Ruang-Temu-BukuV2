@@ -243,4 +243,71 @@ class AdminFourEyesApprovalTest extends TestCase
 
         $this->assertSame(UserStatus::Inactive, $adminB->fresh()->status);
     }
+
+    public function test_four_eyes_required_for_reactivating_inactive_admin(): void
+    {
+        $adminA = User::factory()->admin()->create(['password' => 'AdminAPass12345!']);
+        $adminB = User::factory()->admin()->create(['password' => 'AdminBPass12345!']);
+        $inactiveAdmin = User::factory()->admin()->inactive()->create([
+            'member_verified_at' => now()->subDay(),
+        ]);
+
+        $this->actingAs($adminA)
+            ->post(route('password.confirm.store'), ['password' => 'AdminAPass12345!']);
+
+        $this->actingAs($adminA)
+            ->patch(route('admin.users.toggle-status', $inactiveAdmin))
+            ->assertRedirect(route('admin.approvals.index'));
+
+        $this->assertSame(UserStatus::Inactive, $inactiveAdmin->fresh()->status);
+
+        $approval = AdminApprovalRequest::query()->latest('id')->firstOrFail();
+        $this->assertSame(AdminApprovalAction::ReactivateAdmin, $approval->action);
+        $this->assertSame($inactiveAdmin->id, $approval->target_user_id);
+
+        $this->actingAs($adminA)->patch(route('admin.approvals.approve', $approval))->assertForbidden();
+
+        $this->actingAs($adminB)
+            ->post(route('password.confirm.store'), ['password' => 'AdminBPass12345!']);
+
+        $this->actingAs($adminB)
+            ->patch(route('admin.approvals.approve', $approval))
+            ->assertRedirect(route('admin.approvals.index'));
+
+        $this->assertSame(UserStatus::Active, $inactiveAdmin->fresh()->status);
+    }
+
+    public function test_four_eyes_required_for_regenerating_invited_admin_invitation(): void
+    {
+        $adminA = User::factory()->admin()->create(['password' => 'AdminAPass12345!']);
+        $adminB = User::factory()->admin()->create(['password' => 'AdminBPass12345!']);
+        $invitedAdmin = User::factory()->admin()->invited()->create();
+
+        $this->actingAs($adminA)
+            ->post(route('password.confirm.store'), ['password' => 'AdminAPass12345!']);
+
+        $this->actingAs($adminA)
+            ->post(route('admin.users.invitation.regenerate', $invitedAdmin))
+            ->assertRedirect(route('admin.approvals.index'))
+            ->assertSessionMissing('invitation_handoff');
+
+        $approval = AdminApprovalRequest::query()->latest('id')->firstOrFail();
+        $this->assertSame(AdminApprovalAction::RegenerateAdminInvitation, $approval->action);
+        $this->assertSame($invitedAdmin->id, $approval->target_user_id);
+
+        $this->actingAs($adminA)->patch(route('admin.approvals.approve', $approval))->assertForbidden();
+
+        $this->actingAs($adminB)
+            ->post(route('password.confirm.store'), ['password' => 'AdminBPass12345!']);
+
+        $response = $this->actingAs($adminB)
+            ->patch(route('admin.approvals.approve', $approval));
+
+        $response->assertRedirect(route('admin.approvals.index'));
+        $response->assertSessionHas('invitation_handoff');
+
+        $handoff = session('invitation_handoff');
+        $this->assertSame($invitedAdmin->email, $handoff['email']);
+        $this->assertNotEmpty($handoff['activation_code']);
+    }
 }

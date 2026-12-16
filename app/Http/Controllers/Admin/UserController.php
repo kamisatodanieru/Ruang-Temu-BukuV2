@@ -151,8 +151,12 @@ class UserController extends Controller
             ]);
     }
 
-    public function regenerateInvitation(Request $request, User $user, UserInvitationService $invitationService): RedirectResponse
-    {
+    public function regenerateInvitation(
+        Request $request,
+        User $user,
+        UserInvitationService $invitationService,
+        AdminApprovalService $approvalService,
+    ): RedirectResponse {
         Gate::authorize('manageInvitation', $user);
 
         $user->loadMissing('role');
@@ -163,6 +167,18 @@ class UserController extends Controller
                 route('admin.users.index'),
                 'Konfirmasi kata sandi diperlukan untuk menerbitkan ulang undangan akun Admin.',
             );
+        }
+
+        if ($user->isAdmin() && $approvalService->requiresFourEyes()) {
+            $approvalService->requestRegenerateAdminInvitation(
+                maker: $request->user(),
+                target: $user,
+                request: $request,
+            );
+
+            return redirect()
+                ->route('admin.approvals.index')
+                ->with('status', "Permintaan penerbitan ulang undangan Admin {$user->name} diajukan dan menunggu persetujuan Admin kedua (Four-Eyes).");
         }
 
         $handoff = $invitationService->regenerateInvitation($user, $request->user(), $request);
@@ -218,17 +234,31 @@ class UserController extends Controller
             );
         }
 
-        if ($user->isAdmin() && $user->isActive() && $approvalService->requiresFourEyes()) {
-            $approvalService->requestDeactivateAdmin(
-                maker: $request->user(),
-                target: $user,
-                reason: null,
-                request: $request,
-            );
+        if ($user->isAdmin() && $approvalService->requiresFourEyes()) {
+            if ($user->isActive()) {
+                $approvalService->requestDeactivateAdmin(
+                    maker: $request->user(),
+                    target: $user,
+                    reason: null,
+                    request: $request,
+                );
 
-            return redirect()
-                ->route('admin.approvals.index')
-                ->with('status', "Permintaan penonaktifan akun Admin {$user->name} diajukan dan menunggu persetujuan Admin kedua (Four-Eyes).");
+                return redirect()
+                    ->route('admin.approvals.index')
+                    ->with('status', "Permintaan penonaktifan akun Admin {$user->name} diajukan dan menunggu persetujuan Admin kedua (Four-Eyes).");
+            }
+
+            if (! $user->isInvited() && ! $user->isPendingVerification() && $user->member_verified_at !== null) {
+                $approvalService->requestReactivateAdmin(
+                    maker: $request->user(),
+                    target: $user,
+                    request: $request,
+                );
+
+                return redirect()
+                    ->route('admin.approvals.index')
+                    ->with('status', "Permintaan pengaktifan kembali akun Admin {$user->name} diajukan dan menunggu persetujuan Admin kedua (Four-Eyes).");
+            }
         }
 
         $result = DB::transaction(function () use ($user, $request): array {
