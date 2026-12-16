@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\ActivityLogController as AdminActivityLogController;
+use App\Http\Controllers\Admin\ApprovalController as AdminApprovalController;
 use App\Http\Controllers\Admin\BackupController as AdminBackupController;
 use App\Http\Controllers\Admin\BookController as AdminBookController;
 use App\Http\Controllers\Admin\CategoryController as AdminCategoryController;
@@ -241,6 +242,17 @@ Route::middleware(['auth', 'active', 'two_factor.enrolled'])->group(function () 
             Route::delete('users/{user}/invitation', [AdminUserController::class, 'cancelInvitation'])
                 ->middleware('throttle:10,1,admin-invite-cancel')
                 ->name('users.invitation.cancel');
+
+            Route::get('approvals', [AdminApprovalController::class, 'index'])->name('approvals.index');
+            Route::patch('approvals/{approval}/approve', [AdminApprovalController::class, 'approve'])
+                ->middleware('throttle:10,1,admin-approval-act')
+                ->name('approvals.approve');
+            Route::patch('approvals/{approval}/reject', [AdminApprovalController::class, 'reject'])
+                ->middleware('throttle:10,1,admin-approval-act')
+                ->name('approvals.reject');
+            Route::delete('approvals/{approval}', [AdminApprovalController::class, 'cancel'])
+                ->middleware('throttle:10,1,admin-approval-act')
+                ->name('approvals.cancel');
 
             Route::get('reports', [AdminReportController::class, 'index'])->name('reports.index');
             Route::get('reports/export', [AdminReportController::class, 'exportCsv'])

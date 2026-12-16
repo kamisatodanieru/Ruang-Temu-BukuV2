@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreUserRequest;
 use App\Models\User;
 use App\Services\ActivityLogger;
+use App\Services\AdminApprovalService;
 use App\Services\TwoFactorService;
 use App\Services\UserInvitationService;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -97,12 +98,29 @@ class UserController extends Controller
         ]);
     }
 
-    public function store(StoreUserRequest $request, UserInvitationService $invitationService): RedirectResponse
-    {
+    public function store(
+        StoreUserRequest $request,
+        UserInvitationService $invitationService,
+        AdminApprovalService $approvalService,
+    ): RedirectResponse {
         Gate::authorize('create', User::class);
 
         $validated = $request->safe()->only(['name', 'email', 'role']);
         $roleName = RoleName::from((string) $validated['role']);
+
+        if ($roleName === RoleName::Admin && $approvalService->requiresFourEyes()) {
+            $approvalService->requestInviteAdmin(
+                maker: $request->user(),
+                name: (string) $validated['name'],
+                email: (string) $validated['email'],
+                reason: null,
+                request: $request,
+            );
+
+            return redirect()
+                ->route('admin.approvals.index')
+                ->with('status', 'Permintaan undangan Admin baru diajukan dan menunggu persetujuan Admin kedua (Four-Eyes).');
+        }
 
         try {
             $handoff = $invitationService->createInvitedUser(
@@ -359,9 +377,15 @@ class UserController extends Controller
             ->with('success', "Peninjauan akses akun {$targetName} telah dicatat ({$decisionText}).");
     }
 
-    public function resetTwoFactor(Request $request, User $user, TwoFactorService $twoFactorService): RedirectResponse
-    {
+    public function resetTwoFactor(
+        Request $request,
+        User $user,
+        TwoFactorService $twoFactorService,
+        AdminApprovalService $approvalService,
+    ): RedirectResponse {
         Gate::authorize('resetTwoFactor', $user);
+
+        $user->loadMissing('role');
 
         if (! $this->hasRecentPasswordConfirmation($request)) {
             return $this->redirectForPasswordConfirmation(
@@ -375,6 +399,19 @@ class UserController extends Controller
             return redirect()
                 ->route('admin.users.index')
                 ->with('status', "Akun {$user->name} belum mengaktifkan 2FA.");
+        }
+
+        if ($user->isAdmin() && $approvalService->requiresFourEyes()) {
+            $approvalService->requestResetAdminTwoFactor(
+                maker: $request->user(),
+                target: $user,
+                reason: null,
+                request: $request,
+            );
+
+            return redirect()
+                ->route('admin.approvals.index')
+                ->with('status', "Permintaan reset 2FA akun Admin {$user->name} diajukan dan menunggu persetujuan Admin kedua (Four-Eyes).");
         }
 
         $twoFactorService->resetByAdmin($request->user(), $user, $request);

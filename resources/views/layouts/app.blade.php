@@ -501,6 +501,7 @@
                     </div>
                     @php
                         $isUsers = request()->routeIs('admin.users.*');
+                        $isApprovals = request()->routeIs('admin.approvals.*');
                         $isReports = request()->routeIs('admin.reports.*');
                         $isLogs = request()->routeIs('admin.audit-logs.*');
                         $isBackups = request()->routeIs('admin.backups.*');
@@ -514,6 +515,16 @@
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z" />
                         </svg>
                         <span>Pengguna</span>
+                    </a>
+                    <a href="{{ route('admin.approvals.index') }}"
+                       class="group relative flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 {{ $isApprovals ? 'bg-white/[0.11] text-white shadow-sm' : 'text-stone-300/90 hover:bg-white/[0.06] hover:text-white' }}">
+                        @if ($isApprovals)
+                            <span class="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-amber-400"></span>
+                        @endif
+                        <svg class="w-4 h-4 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5 {{ $isApprovals ? 'text-amber-300' : 'text-stone-400 group-hover:text-stone-200' }}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 12.75L11.25 15 15 9.75M21 12c0 1.268-.63 2.39-1.593 3.068a3.745 3.745 0 01-1.043 3.296 3.745 3.745 0 01-3.296 1.043A3.745 3.745 0 0112 21c-1.268 0-2.39-.63-3.068-1.593a3.746 3.746 0 01-3.296-1.043 3.745 3.745 0 01-1.043-3.296A3.745 3.745 0 013 12c0-1.268.63-2.39 1.593-3.068a3.745 3.745 0 011.043-3.296 3.746 3.746 0 013.296-1.043A3.746 3.746 0 0112 3c1.268 0 2.39.63 3.068 1.593a3.746 3.746 0 013.296 1.043 3.746 3.746 0 011.043 3.296A3.745 3.745 0 0121 12z" />
+                        </svg>
+                        <span>Persetujuan Admin</span>
                     </a>
                     <a href="{{ route('admin.reports.index') }}"
                        class="group relative flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 {{ $isReports ? 'bg-white/[0.11] text-white shadow-sm' : 'text-stone-300/90 hover:bg-white/[0.06] hover:text-white' }}">

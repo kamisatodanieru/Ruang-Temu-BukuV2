@@ -47,6 +47,14 @@ class ActivityLog extends Model
 
     public const ACTION_USER_INVITATION_FAILED = 'user.invitation_failed';
 
+    public const ACTION_ADMIN_APPROVAL_REQUESTED = 'admin.approval_requested';
+
+    public const ACTION_ADMIN_APPROVAL_APPROVED = 'admin.approval_approved';
+
+    public const ACTION_ADMIN_APPROVAL_REJECTED = 'admin.approval_rejected';
+
+    public const ACTION_ADMIN_APPROVAL_CANCELLED = 'admin.approval_cancelled';
+
     protected $fillable = [
         'user_id',
         'action',

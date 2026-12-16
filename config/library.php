@@ -32,6 +32,11 @@ return [
         'max_attempts' => max(3, (int) env('USER_INVITATION_MAX_ATTEMPTS', 5)),
     ],
 
+    'four_eyes' => [
+        'enabled' => (bool) env('ADMIN_FOUR_EYES_ENABLED', true),
+        'ttl_hours' => max(1, (int) env('ADMIN_FOUR_EYES_TTL_HOURS', 24)),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Kebijakan Backup & Pemulihan Sistem (ISO/IEC 27001 A.8.13 & NIST CP-9)
@@ -92,6 +97,7 @@ return [
             'fines',
             'payments',
             'activity_logs',
+            'admin_approval_requests',
         ],
         'structure_only_tables' => [
             'password_reset_tokens',
