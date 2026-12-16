@@ -49,6 +49,56 @@
         </div>
     @endif
 
+    @if (session('recovery_handoff'))
+        @php $recovery = session('recovery_handoff'); @endphp
+        <div role="region" aria-label="Detail Pemulihan Sandi Sekali Tampil" class="mb-6 rtb-card rounded-2xl border-2 border-amber-300 bg-amber-50/70 p-6 shadow-sm">
+            <div class="flex flex-col md:flex-row md:items-start justify-between gap-6">
+                <div class="space-y-3 flex-1">
+                    <div>
+                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-200">
+                            Tampil Sekali Saja
+                        </span>
+                        <h2 class="mt-2 font-serif text-lg font-semibold text-slate-900">
+                            Tautan Reset Sandi: {{ $recovery['name'] }} ({{ $recovery['role'] }})
+                        </h2>
+                        <p class="text-xs text-slate-600">
+                            Email: <span class="font-medium text-slate-800">{{ $recovery['email'] }}</span> &bull; Berlaku hingga <span class="font-mono font-semibold">{{ $recovery['expires_at'] }}</span>.
+                        </p>
+                    </div>
+
+                    <div class="space-y-2">
+                        <div>
+                            <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-600">Tautan Pemulihan Sekali Pakai</p>
+                            <div class="mt-1 flex flex-wrap items-center gap-2">
+                                <code class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-mono text-slate-800 break-all">{{ $recovery['url'] }}</code>
+                                <button type="button" data-copy-text="{{ $recovery['url'] }}"
+                                        class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition">
+                                    <span data-copy-label>Salin Tautan</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div>
+                            <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-600">Kode Konfirmasi Out-of-Band</p>
+                            <div class="mt-1 flex flex-wrap items-center gap-2">
+                                <code class="px-3.5 py-1.5 rounded-xl bg-white border border-amber-200 text-base font-mono font-bold tracking-widest text-amber-800">{{ $recovery['confirmation_code'] }}</code>
+                                <button type="button" data-copy-text="{{ $recovery['confirmation_code'] }}"
+                                        class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 text-white hover:bg-slate-900 transition">
+                                    <span data-copy-label>Salin Kode</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="shrink-0 flex flex-col items-center">
+                    <canvas data-qr-text="{{ $recovery['url'] }}" class="rounded-xl border border-slate-200 bg-white p-1.5" aria-label="QR Code Tautan Pemulihan"></canvas>
+                    <p class="mt-1.5 text-[11px] text-slate-600">Pindai QR untuk membuka tautan</p>
+                </div>
+            </div>
+        </div>
+    @endif
+
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {{-- Form Undang Akun --}}
         <div class="lg:col-span-1">
@@ -373,6 +423,17 @@
                                                                 </button>
                                                             </form>
                                                         @endif
+                                                    @endcan
+
+                                                    @can('issuePasswordRecovery', $item)
+                                                        <form method="POST" action="{{ route('admin.users.password-recovery', $item) }}" class="inline"
+                                                              data-confirm="Terbitkan tautan pemulihan kata sandi sekali pakai untuk Petugas {{ $item->name }}?">
+                                                            @csrf
+                                                            <button type="submit"
+                                                                    class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 text-slate-800 hover:bg-slate-200 border border-slate-300 transition whitespace-nowrap">
+                                                                Reset Sandi (Link)
+                                                            </button>
+                                                        </form>
                                                     @endcan
                                                 @endif
                                             </div>

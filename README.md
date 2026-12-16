@@ -13,6 +13,9 @@ Aplikasi pengelolaan operasional perpustakaan fisik berbasis **Laravel 12**, **B
   - Logout wajib menggunakan metode `POST` dengan invalidasi session & regenerasi CSRF token.
   - Lupa & Reset Password menggunakan token broker Laravel dengan respons generik.
   - Pencabutan sesi aktif otomatis (*mid-session revocation*) apabila akun dinonaktifkan oleh Admin.
+  - **Verifikasi KTM Anggota (Anti-Sybil, Tanpa Pihak Ke-3):** Pendaftar baru berstatus `pending_verification` dengan nomor KTM unik (`HMAC-SHA256`), mengunggah foto KTM ke disk privat yang di-*re-encode* ulang via GD (tanpa EXIF/polyglot), diverifikasi oleh **Petugas**, dan foto KTM otomatis dihapus permanen setelah disetujui/ditolak (serta *auto-prune* harian via `app:prune-unverified-members`).
+  - **Undangan Staf & Pemulihan Sandi Out-of-Band (Tanpa SMTP):** Admin menerbitkan tautan undangan sekali pakai (`SHA-256`) + kode aktivasi 8 karakter (`HMAC-SHA256`) + QR code lokal sehingga Admin tidak pernah mengetahui kata sandi staf baru; pemulihan sandi mengikuti *Segregation of Duties* (Petugas → Anggota di loket, Admin → Petugas, CLI *break-glass* `app:admin-reset-access` untuk Admin).
+  - **Kontrol Dua Admin (*Four-Eyes / Maker–Checker*):** Otomatis aktif saat Admin aktif $\ge 2$ untuk persetujuan independen atas undangan Admin baru dan reset 2FA sesama Admin.
   - **2FA Biometrik / Passkey (WebAuthn / FIDO2)** dan 8 kode pemulihan (*recovery codes*) sekali pakai: penegakan wajib aktivasi 2FA bagi peran istimewa (`admin` dan `petugas`) via middleware `EnsurePrivilegedTwoFactor` (`WEBAUTHN_ENFORCE_PRIVILEGED`), pengelolaan perangkat/kode pemulihan di halaman Profil, serta reset 2FA darurat oleh Admin di halaman Kelola Pengguna.
   - Header keamanan ketat (`SecurityHeadersMiddleware`): **CSP dengan *per-request nonce* untuk `script-src` dan `style-src` tanpa `'unsafe-inline'`**, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, dan cookie `HttpOnly` / `Secure`.
 - **Role-Based Access Control (RBAC) & Anti-IDOR:**
@@ -103,6 +106,10 @@ Kebijakan operasional dikelola secara terpusat di [config/library.php](config/li
 - `MIDTRANS_ENABLED_PAYMENTS` (default: `other_qris` untuk mengunci kanal pembayaran QRIS)
 - `CAPTCHA_ENABLED` (default: `true`)
 - `WEBAUTHN_RP_NAME`, `WEBAUTHN_RP_ID` (opsional; otomatis mengambil host dari `APP_URL` jika kosong), dan `WEBAUTHN_ENFORCE_PRIVILEGED` (default: `true`)
+- `MEMBER_KTM_MAX_UPLOAD_ATTEMPTS` (default: `3`), `MEMBER_UNVERIFIED_PRUNE_DAYS` (default: `7`), `MEMBER_IDENTITY_HMAC_KEY`
+- `USER_INVITATION_TTL_HOURS` (default: `48`), `USER_INVITATION_MAX_ATTEMPTS` (default: `5`)
+- `ADMIN_FOUR_EYES_ENABLED` (default: `true`), `ADMIN_FOUR_EYES_TTL_HOURS` (default: `24`)
+- `PASSWORD_RECOVERY_TTL_MINUTES` (default: `15`), `PASSWORD_RECOVERY_MAX_ATTEMPTS` (default: `5`)
 - `BACKUP_RPO_HOURS`, `BACKUP_RTO_HOURS`, `BACKUP_RETENTION_DAYS`, `BACKUP_MAX_FILES`, `BACKUP_ARCHIVE_PASSWORD`
 
 ### Menjalankan Tugas Terjadwal (Scheduler)
@@ -118,6 +125,9 @@ Agar jadwal **Auto-Expire peminjaman `pending`** (tiap 15 menit) dan **Backup & 
 - **Eksekusi manual via CLI:**
   ```bash
   php artisan app:expire-pending-loans
+  php artisan app:prune-unverified-members
+  php artisan app:admin-invite "Nama Staf" email@contoh.local --role=admin
+  php artisan app:admin-reset-access admin@contoh.local --reset-2fa
   php artisan app:backup --type=full --prune
   php artisan app:backup-verify
   ```

@@ -27,6 +27,8 @@
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @if ($authUser?->isAdmin())
         @vite(['resources/js/admin.js'])
+    @elseif ($authUser?->isPetugas() && request()->routeIs('staff.recovery.*'))
+        @vite(['resources/js/qr.js'])
     @endif
     <style nonce="{{ \Illuminate\Support\Facades\Vite::cspNonce() }}">
         :root {
@@ -422,6 +424,7 @@
                         $isLoanRet = request()->routeIs('staff.loans.*') && in_array(request('status'), ['returns', 'return_pending'], true);
                         $isLoanReq = request()->routeIs('staff.loans.*') && ! $isLoanRet;
                         $isMemberVerify = request()->routeIs('staff.verifications.*');
+                        $isStaffRecovery = request()->routeIs('staff.recovery.*');
                     @endphp
                     <a href="{{ route('staff.loans.index') }}"
                        class="group relative flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 {{ $isLoanReq ? 'bg-white/[0.11] text-white shadow-sm' : 'text-stone-300/90 hover:bg-white/[0.06] hover:text-white' }}">
@@ -452,6 +455,16 @@
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M15 9h3.75M15 12h3.75M15 15h3.75M4.5 19.5h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5zm6-10.125a1.875 1.875 0 11-3.75 0 1.875 1.875 0 013.75 0zm1.294 6.336a6.721 6.721 0 01-3.17.789 6.721 6.721 0 01-3.168-.789 3.376 3.376 0 016.338 0z" />
                         </svg>
                         <span>Verifikasi KTM</span>
+                    </a>
+                    <a href="{{ route('staff.recovery.index') }}"
+                       class="group relative flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 {{ $isStaffRecovery ? 'bg-white/[0.11] text-white shadow-sm' : 'text-stone-300/90 hover:bg-white/[0.06] hover:text-white' }}">
+                        @if ($isStaffRecovery)
+                            <span class="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-amber-400"></span>
+                        @endif
+                        <svg class="w-4 h-4 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5 {{ $isStaffRecovery ? 'text-amber-300' : 'text-stone-400 group-hover:text-stone-200' }}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z" />
+                        </svg>
+                        <span>Reset Sandi Anggota</span>
                     </a>
                 @endif
 

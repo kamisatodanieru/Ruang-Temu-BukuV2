@@ -6,6 +6,15 @@
         </p>
     </div>
 
+    <div class="mb-5 rounded-2xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900 space-y-1.5">
+        <p class="font-semibold">Pemulihan Tanpa Email (Loket Perpustakaan)</p>
+        <ul class="list-disc list-inside space-y-1 text-amber-800">
+            <li><span class="font-semibold">Anggota:</span> Bawa KTM/KTP asli ke loket Petugas untuk memperoleh tautan pemulihan sekali pakai &amp; kode konfirmasi.</li>
+            <li><span class="font-semibold">Petugas:</span> Hubungi Admin perpustakaan untuk penerbitan tautan pemulihan akun.</li>
+            <li><span class="font-semibold">Admin:</span> Gunakan pemulihan CLI server (<code class="font-mono">app:admin-reset-access</code>).</li>
+        </ul>
+    </div>
+
     <form method="POST" action="{{ route('password.email') }}" class="space-y-5" novalidate>
         @csrf
 

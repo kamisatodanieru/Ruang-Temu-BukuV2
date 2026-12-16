@@ -13,6 +13,7 @@ use App\Http\Controllers\Auth\CaptchaController;
 use App\Http\Controllers\Auth\ConfirmablePasswordController;
 use App\Http\Controllers\Auth\InvitationController;
 use App\Http\Controllers\Auth\NewPasswordController;
+use App\Http\Controllers\Auth\PasswordRecoveryController;
 use App\Http\Controllers\Auth\PasswordResetLinkController;
 use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\Auth\TwoFactorChallengeController;
@@ -25,6 +26,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ProfileTwoFactorController;
 use App\Http\Controllers\Staff\LoanController as StaffLoanController;
 use App\Http\Controllers\Staff\MemberVerificationController as StaffMemberVerificationController;
+use App\Http\Controllers\Staff\PasswordRecoveryController as StaffPasswordRecoveryController;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 
@@ -88,6 +90,13 @@ Route::middleware('guest')->group(function () {
     Route::post('invitation/{token}', [InvitationController::class, 'accept'])
         ->middleware('throttle:10,5,invitation-accept')
         ->name('invitation.accept');
+
+    Route::get('account-recovery/{token}', [PasswordRecoveryController::class, 'show'])
+        ->middleware('throttle:20,1,recovery-view')
+        ->name('account.recovery.show');
+    Route::post('account-recovery/{token}', [PasswordRecoveryController::class, 'store'])
+        ->middleware('throttle:10,5,recovery-redeem')
+        ->name('account.recovery.store');
 });
 
 Route::middleware(['auth', 'active', 'two_factor.enrolled'])->group(function () {
@@ -183,6 +192,16 @@ Route::middleware(['auth', 'active', 'two_factor.enrolled'])->group(function () 
                 ->name('reject');
         });
 
+    Route::middleware('role:petugas')
+        ->prefix('staff/password-recovery')
+        ->name('staff.recovery.')
+        ->group(function () {
+            Route::get('/', [StaffPasswordRecoveryController::class, 'index'])->name('index');
+            Route::post('{user}', [StaffPasswordRecoveryController::class, 'issue'])
+                ->middleware('throttle:15,5,staff-recovery-issue')
+                ->name('issue');
+        });
+
     // Route Administrasi khusus Admin
     Route::middleware('role:admin')
         ->prefix('admin')
@@ -236,6 +255,9 @@ Route::middleware(['auth', 'active', 'two_factor.enrolled'])->group(function () 
             Route::delete('users/{user}/two-factor', [AdminUserController::class, 'resetTwoFactor'])
                 ->middleware('throttle:10,1')
                 ->name('users.reset-two-factor');
+            Route::post('users/{user}/password-recovery', [AdminUserController::class, 'issuePasswordRecovery'])
+                ->middleware('throttle:10,5,admin-recovery-issue')
+                ->name('users.password-recovery');
             Route::post('users/{user}/invitation/regenerate', [AdminUserController::class, 'regenerateInvitation'])
                 ->middleware('throttle:10,1,admin-invite-regen')
                 ->name('users.invitation.regenerate');

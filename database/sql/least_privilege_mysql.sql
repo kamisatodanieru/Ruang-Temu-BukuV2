@@ -110,6 +110,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`webauthn_credential
 GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`webauthn_credentials` TO 'rtb_app'@'localhost';
 GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`two_factor_recovery_codes` TO 'rtb_app'@'127.0.0.1';
 GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`two_factor_recovery_codes` TO 'rtb_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`user_invitations` TO 'rtb_app'@'127.0.0.1';
+GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`user_invitations` TO 'rtb_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`password_recovery_tokens` TO 'rtb_app'@'127.0.0.1';
+GRANT SELECT, INSERT, UPDATE, DELETE ON `ruang_temu_bukuv2`.`password_recovery_tokens` TO 'rtb_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON `ruang_temu_bukuv2`.`admin_approval_requests` TO 'rtb_app'@'127.0.0.1';
+GRANT SELECT, INSERT, UPDATE ON `ruang_temu_bukuv2`.`admin_approval_requests` TO 'rtb_app'@'localhost';
 
 -- ----------------------------------------------------------------------------
 -- 3. Akun Auditor Read-Only (Opsional untuk Audit Hak Akses & Investigasi Eksternal)
@@ -128,6 +134,7 @@ GRANT SELECT ON `ruang_temu_bukuv2`.`roles` TO 'rtb_auditor'@'127.0.0.1';
 GRANT SELECT ON `ruang_temu_bukuv2`.`loans` TO 'rtb_auditor'@'127.0.0.1';
 GRANT SELECT ON `ruang_temu_bukuv2`.`fines` TO 'rtb_auditor'@'127.0.0.1';
 GRANT SELECT ON `ruang_temu_bukuv2`.`payments` TO 'rtb_auditor'@'127.0.0.1';
+GRANT SELECT ON `ruang_temu_bukuv2`.`admin_approval_requests` TO 'rtb_auditor'@'127.0.0.1';
 
 -- ----------------------------------------------------------------------------
 -- 4. Akun Backup Read-Only (MYSQL_BACKUP / `app:backup`)
@@ -177,6 +184,13 @@ GRANT SELECT, DELETE
     TO 'rtb_archiver'@'127.0.0.1';
 GRANT SELECT, DELETE
     ON `ruang_temu_bukuv2`.`activity_logs`
+    TO 'rtb_archiver'@'localhost';
+-- Diperlukan khusus untuk pembersihan terjadwal akun Anggota belum terverifikasi (`app:prune-unverified-members` via MEMBER_PRUNER_DB_CONNECTION=mysql_archiver)
+GRANT SELECT, DELETE
+    ON `ruang_temu_bukuv2`.`users`
+    TO 'rtb_archiver'@'127.0.0.1';
+GRANT SELECT, DELETE
+    ON `ruang_temu_bukuv2`.`users`
     TO 'rtb_archiver'@'localhost';
 
 -- ----------------------------------------------------------------------------

@@ -37,6 +37,11 @@ return [
         'ttl_hours' => max(1, (int) env('ADMIN_FOUR_EYES_TTL_HOURS', 24)),
     ],
 
+    'password_recovery' => [
+        'ttl_minutes' => max(5, (int) env('PASSWORD_RECOVERY_TTL_MINUTES', 15)),
+        'max_attempts' => max(3, (int) env('PASSWORD_RECOVERY_MAX_ATTEMPTS', 5)),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Kebijakan Backup & Pemulihan Sistem (ISO/IEC 27001 A.8.13 & NIST CP-9)
@@ -101,6 +106,7 @@ return [
         ],
         'structure_only_tables' => [
             'password_reset_tokens',
+            'password_recovery_tokens',
             'user_invitations',
             'sessions',
             'cache',

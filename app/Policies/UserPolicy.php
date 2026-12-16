@@ -80,6 +80,29 @@ class UserPolicy
     }
 
     /**
+     * Segregation of Duties pemulihan sandi out-of-band:
+     * - Petugas berwenang menerbitkan tautan pemulihan khusus Anggota.
+     * - Admin berwenang menerbitkan tautan pemulihan khusus Petugas.
+     * - Akun Admin dipulihkan melalui CLI break-glass server.
+     */
+    public function issuePasswordRecovery(User $actor, User $target): bool
+    {
+        if ($actor->id === $target->id || ! $target->canAuthenticate()) {
+            return false;
+        }
+
+        if ($actor->isPetugas()) {
+            return $target->isAnggota();
+        }
+
+        if ($actor->isAdmin()) {
+            return $target->isPetugas();
+        }
+
+        return false;
+    }
+
+    /**
      * Hanya Petugas yang berwenang memverifikasi atau menolak pendaftaran KTM Anggota.
      */
     public function verifyMember(User $actor, User $target): bool

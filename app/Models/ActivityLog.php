@@ -55,6 +55,14 @@ class ActivityLog extends Model
 
     public const ACTION_ADMIN_APPROVAL_CANCELLED = 'admin.approval_cancelled';
 
+    public const ACTION_PASSWORD_RECOVERY_ISSUED = 'auth.password_recovery_issued';
+
+    public const ACTION_PASSWORD_RECOVERY_COMPLETED = 'auth.password_recovery_completed';
+
+    public const ACTION_PASSWORD_RECOVERY_FAILED = 'auth.password_recovery_failed';
+
+    public const ACTION_ADMIN_BREAK_GLASS_RESET = 'admin.break_glass_reset';
+
     protected $fillable = [
         'user_id',
         'action',
@@ -91,6 +99,8 @@ class ActivityLog extends Model
             self::ACTION_2FA_FAILED,
             self::ACTION_2FA_SIGN_COUNT_ANOMALY,
             self::ACTION_USER_INVITATION_FAILED,
+            self::ACTION_PASSWORD_RECOVERY_FAILED,
+            self::ACTION_ADMIN_BREAK_GLASS_RESET,
             'auth.session_hijack_suspected',
             'backup.verify_failed',
             'backup.restore_test_failed',

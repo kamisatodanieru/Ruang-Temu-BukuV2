@@ -11,6 +11,7 @@ export default defineConfig({
                 'resources/js/admin.js',
                 'resources/js/payment.js',
                 'resources/js/webauthn.js',
+                'resources/js/qr.js',
             ],
             refresh: true,
         }),

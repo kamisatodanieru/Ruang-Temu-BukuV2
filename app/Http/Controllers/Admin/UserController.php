@@ -9,6 +9,7 @@ use App\Http\Requests\Admin\StoreUserRequest;
 use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\AdminApprovalService;
+use App\Services\PasswordRecoveryService;
 use App\Services\TwoFactorService;
 use App\Services\UserInvitationService;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -419,5 +420,35 @@ class UserController extends Controller
         return redirect()
             ->route('admin.users.index')
             ->with('success', "2FA akun {$user->name} berhasil direset dan seluruh sesi aktifnya telah diputus.");
+    }
+
+    public function issuePasswordRecovery(
+        Request $request,
+        User $user,
+        PasswordRecoveryService $recoveryService,
+    ): RedirectResponse {
+        Gate::authorize('issuePasswordRecovery', $user);
+
+        if (! $this->hasRecentPasswordConfirmation($request)) {
+            return $this->redirectForPasswordConfirmation(
+                $request,
+                route('admin.users.index'),
+                'Konfirmasi kata sandi diperlukan untuk menerbitkan tautan pemulihan sandi Petugas.',
+            );
+        }
+
+        $handoff = $recoveryService->issueRecoveryLink($user, $request->user(), $request);
+
+        return redirect()
+            ->route('admin.users.index')
+            ->with('success', "Tautan pemulihan sandi untuk {$handoff['user']->name} berhasil diterbitkan.")
+            ->with('recovery_handoff', [
+                'name' => $handoff['user']->name,
+                'email' => $handoff['user']->email,
+                'role' => RoleName::tryFrom((string) $handoff['user']->role?->name)?->label() ?? strtoupper((string) $handoff['user']->role?->name),
+                'url' => $handoff['url'],
+                'confirmation_code' => $handoff['confirmation_code'],
+                'expires_at' => $handoff['expires_at']->format('d M Y H:i'),
+            ]);
     }
 }
