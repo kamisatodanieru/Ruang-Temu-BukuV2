@@ -10,6 +10,7 @@ use App\Http\Controllers\Admin\UserController as AdminUserController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\CaptchaController;
 use App\Http\Controllers\Auth\ConfirmablePasswordController;
+use App\Http\Controllers\Auth\InvitationController;
 use App\Http\Controllers\Auth\NewPasswordController;
 use App\Http\Controllers\Auth\PasswordResetLinkController;
 use App\Http\Controllers\Auth\RegisteredUserController;
@@ -79,6 +80,13 @@ Route::middleware('guest')->group(function () {
     Route::post('reset-password', [NewPasswordController::class, 'store'])
         ->middleware('throttle:6,1')
         ->name('password.store');
+
+    Route::get('invitation/{token}', [InvitationController::class, 'show'])
+        ->middleware('throttle:20,1,invitation-view')
+        ->name('invitation.show');
+    Route::post('invitation/{token}', [InvitationController::class, 'accept'])
+        ->middleware('throttle:10,5,invitation-accept')
+        ->name('invitation.accept');
 });
 
 Route::middleware(['auth', 'active', 'two_factor.enrolled'])->group(function () {
@@ -227,6 +235,12 @@ Route::middleware(['auth', 'active', 'two_factor.enrolled'])->group(function () 
             Route::delete('users/{user}/two-factor', [AdminUserController::class, 'resetTwoFactor'])
                 ->middleware('throttle:10,1')
                 ->name('users.reset-two-factor');
+            Route::post('users/{user}/invitation/regenerate', [AdminUserController::class, 'regenerateInvitation'])
+                ->middleware('throttle:10,1,admin-invite-regen')
+                ->name('users.invitation.regenerate');
+            Route::delete('users/{user}/invitation', [AdminUserController::class, 'cancelInvitation'])
+                ->middleware('throttle:10,1,admin-invite-cancel')
+                ->name('users.invitation.cancel');
 
             Route::get('reports', [AdminReportController::class, 'index'])->name('reports.index');
             Route::get('reports/export', [AdminReportController::class, 'exportCsv'])

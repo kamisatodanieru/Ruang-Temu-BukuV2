@@ -73,24 +73,26 @@ class AdminAndStaffSecurityTest extends TestCase
             'password' => 'SuperAdminPass123!',
         ]);
 
-        // Membuat Petugas tanpa current_password diizinkan
+        // Membuat undangan Petugas tanpa current_password diizinkan
         $petugasRes = $this->actingAs($admin)->post(route('admin.users.store'), [
             'name' => 'Petugas Baru',
             'email' => 'petugas.baru@example.com',
+            'email_confirmation' => 'petugas.baru@example.com',
             'role' => RoleName::Petugas->value,
-            'password' => 'PetugasPassword123!',
-            'password_confirmation' => 'PetugasPassword123!',
         ]);
         $petugasRes->assertRedirect(route('admin.users.index'));
-        $this->assertDatabaseHas('users', ['email' => 'petugas.baru@example.com']);
+        $petugasRes->assertSessionHas('invitation_handoff');
+        $this->assertDatabaseHas('users', [
+            'email' => 'petugas.baru@example.com',
+            'status' => UserStatus::Invited->value,
+        ]);
 
-        // Membuat Admin tanpa current_password atau salah wajib ditolak
+        // Mengundang Admin tanpa current_password atau salah wajib ditolak
         $noPassRes = $this->actingAs($admin)->from(route('admin.users.index'))->post(route('admin.users.store'), [
             'name' => 'Admin Baru',
             'email' => 'admin.baru@example.com',
+            'email_confirmation' => 'admin.baru@example.com',
             'role' => RoleName::Admin->value,
-            'password' => 'NewAdminPassword123!',
-            'password_confirmation' => 'NewAdminPassword123!',
         ]);
         $noPassRes->assertSessionHasErrors('current_password');
         $this->assertDatabaseMissing('users', ['email' => 'admin.baru@example.com']);
@@ -98,25 +100,27 @@ class AdminAndStaffSecurityTest extends TestCase
         $wrongPassRes = $this->actingAs($admin)->from(route('admin.users.index'))->post(route('admin.users.store'), [
             'name' => 'Admin Baru',
             'email' => 'admin.baru@example.com',
+            'email_confirmation' => 'admin.baru@example.com',
             'role' => RoleName::Admin->value,
-            'password' => 'NewAdminPassword123!',
-            'password_confirmation' => 'NewAdminPassword123!',
             'current_password' => 'WrongPassword123!',
         ]);
         $wrongPassRes->assertSessionHasErrors('current_password');
         $this->assertDatabaseMissing('users', ['email' => 'admin.baru@example.com']);
 
-        // Membuat Admin dengan current_password valid berhasil
+        // Mengundang Admin dengan current_password valid berhasil
         $okAdminRes = $this->actingAs($admin)->post(route('admin.users.store'), [
             'name' => 'Admin Kedua',
             'email' => 'admin.kedua@example.com',
+            'email_confirmation' => 'admin.kedua@example.com',
             'role' => RoleName::Admin->value,
-            'password' => 'NewAdminPassword123!',
-            'password_confirmation' => 'NewAdminPassword123!',
             'current_password' => 'SuperAdminPass123!',
         ]);
         $okAdminRes->assertRedirect(route('admin.users.index'));
-        $this->assertDatabaseHas('users', ['email' => 'admin.kedua@example.com']);
+        $okAdminRes->assertSessionHas('invitation_handoff');
+        $this->assertDatabaseHas('users', [
+            'email' => 'admin.kedua@example.com',
+            'status' => UserStatus::Invited->value,
+        ]);
     }
 
     public function test_toggling_admin_status_requires_password_confirm_and_rotates_remember_token(): void

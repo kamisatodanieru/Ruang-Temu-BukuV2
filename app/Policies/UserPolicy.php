@@ -72,6 +72,14 @@ class UserPolicy
     }
 
     /**
+     * Hanya Admin yang dapat menerbitkan ulang atau membatalkan undangan akun yang masih berstatus invited.
+     */
+    public function manageInvitation(User $actor, User $target): bool
+    {
+        return $actor->isAdmin() && $actor->id !== $target->id && $target->isInvited();
+    }
+
+    /**
      * Hanya Petugas yang berwenang memverifikasi atau menolak pendaftaran KTM Anggota.
      */
     public function verifyMember(User $actor, User $target): bool

@@ -7,7 +7,6 @@ use App\Models\User;
 use App\Support\EmailNormalizer;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\Rules\Password;
 
 class StoreUserRequest extends FormRequest
 {
@@ -23,9 +22,8 @@ class StoreUserRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:150'],
-            'email' => ['required', 'string', 'lowercase', 'email', 'max:150', EmailNormalizer::validationRule(), Rule::unique(User::class, 'email')],
+            'email' => ['required', 'string', 'lowercase', 'email', 'confirmed', 'max:150', EmailNormalizer::validationRule(), Rule::unique(User::class, 'email')],
             'role' => ['required', 'string', Rule::in([RoleName::Admin->value, RoleName::Petugas->value, RoleName::Anggota->value])],
-            'password' => ['required', 'string', 'confirmed', 'min:15', 'max:64', Password::min(15)->max(64)],
             'current_password' => ['required_if:role,'.RoleName::Admin->value, 'nullable', 'string', 'current_password:web'],
         ];
     }
@@ -38,14 +36,11 @@ class StoreUserRequest extends FormRequest
         return [
             'name.required' => 'Nama lengkap wajib diisi.',
             'email.required' => 'Alamat email wajib diisi.',
+            'email.confirmed' => 'Konfirmasi alamat email tidak cocok.',
             'email.unique' => 'Alamat email sudah terdaftar.',
             'role.required' => 'Peran wajib dipilih.',
             'role.in' => 'Peran yang dipilih tidak valid.',
-            'password.required' => 'Kata sandi wajib diisi.',
-            'password.confirmed' => 'Konfirmasi kata sandi tidak cocok.',
-            'password.min' => 'Kata sandi minimal 15 karakter.',
-            'password.max' => 'Kata sandi maksimal 64 karakter.',
-            'current_password.required_if' => 'Kata sandi Anda saat ini wajib diisi untuk membuat akun Admin baru.',
+            'current_password.required_if' => 'Kata sandi Anda saat ini wajib diisi untuk mengundang akun Admin baru.',
             'current_password.current_password' => 'Kata sandi Admin saat ini tidak sesuai.',
         ];
     }

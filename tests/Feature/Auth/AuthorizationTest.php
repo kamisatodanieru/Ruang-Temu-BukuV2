@@ -78,14 +78,15 @@ class AuthorizationTest extends TestCase
         $createRes = $this->actingAs($admin)->post(route('admin.users.store'), [
             'name' => 'Petugas Layanan',
             'email' => 'petugas@ruangtemubuku.local',
+            'email_confirmation' => 'petugas@ruangtemubuku.local',
             'role' => RoleName::Petugas->value,
-            'password' => 'PetugasPass123!',
-            'password_confirmation' => 'PetugasPass123!',
         ]);
 
         $createRes->assertRedirect(route('admin.users.index'));
+        $createRes->assertSessionHas('invitation_handoff');
         $createdPetugas = User::query()->with('role')->where('email', 'petugas@ruangtemubuku.local')->firstOrFail();
         $this->assertSame(RoleName::Petugas->value, $createdPetugas->role->name);
+        $this->assertSame(UserStatus::Invited, $createdPetugas->status);
 
         $toggleRes = $this->actingAs($admin)->patch(route('admin.users.toggle-status', $member));
         $toggleRes->assertRedirect(route('admin.users.index'));

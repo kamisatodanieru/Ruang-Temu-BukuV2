@@ -694,9 +694,8 @@ class SecurityRegressionTest extends TestCase
             ->post(route('admin.users.store'), [
                 'name' => 'Race Test User',
                 'email' => 'race.user@example.com',
+                'email_confirmation' => 'race.user@example.com',
                 'role' => 'anggota',
-                'password' => 'ValidLongPassword123!',
-                'password_confirmation' => 'ValidLongPassword123!',
             ]);
         $userRes->assertRedirect(route('admin.users.index'));
         $userRes->assertSessionHasErrors('email');

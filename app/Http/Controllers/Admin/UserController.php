@@ -6,16 +6,15 @@ use App\Enums\RoleName;
 use App\Enums\UserStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreUserRequest;
-use App\Models\Role;
 use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\TwoFactorService;
+use App\Services\UserInvitationService;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -49,7 +48,7 @@ class UserController extends Controller
                 'two_factor_enabled_at',
                 'created_at',
             ])
-            ->with(['role:id,name', 'lastReviewer:id,name'])
+            ->with(['role:id,name', 'lastReviewer:id,name', 'invitation:id,user_id,expires_at,activation_attempts'])
             ->withCount(['borrowedLoans', 'unpaidFines', 'webAuthnCredentials'])
             ->when($search !== '', function ($query) use ($search) {
                 $escaped = addcslashes($search, '%_\\');
@@ -98,42 +97,88 @@ class UserController extends Controller
         ]);
     }
 
-    public function store(StoreUserRequest $request): RedirectResponse
+    public function store(StoreUserRequest $request, UserInvitationService $invitationService): RedirectResponse
     {
         Gate::authorize('create', User::class);
 
-        $validated = $request->safe()->only(['name', 'email', 'role', 'password']);
+        $validated = $request->safe()->only(['name', 'email', 'role']);
+        $roleName = RoleName::from((string) $validated['role']);
 
         try {
-            DB::transaction(function () use ($validated, $request): void {
-                $role = Role::query()->firstOrCreate([
-                    'name' => $validated['role'],
-                ]);
-
-                $newUser = new User([
-                    'name' => $validated['name'],
-                    'email' => $validated['email'],
-                    'password' => Hash::make($validated['password']),
-                ]);
-                $newUser->role_id = $role->id;
-                $newUser->status = UserStatus::Active;
-                $newUser->save();
-
-                ActivityLogger::record(
-                    action: 'user.created_by_admin',
-                    description: "Admin membuat akun {$role->name}: {$newUser->email}",
-                    subject: $newUser,
-                    actor: $request->user(),
-                    request: $request,
-                );
-            });
+            $handoff = $invitationService->createInvitedUser(
+                name: (string) $validated['name'],
+                email: (string) $validated['email'],
+                roleName: $roleName,
+                inviter: $request->user(),
+                request: $request,
+            );
         } catch (UniqueConstraintViolationException) {
             throw ValidationException::withMessages([
                 'email' => 'Alamat email sudah terdaftar.',
             ]);
         }
 
-        return redirect()->route('admin.users.index')->with('success', 'Akun pengguna baru berhasil dibuat.');
+        return redirect()
+            ->route('admin.users.index')
+            ->with('success', "Undangan akun {$roleName->label()} untuk {$handoff['user']->name} berhasil dibuat.")
+            ->with('invitation_handoff', [
+                'name' => $handoff['user']->name,
+                'email' => $handoff['user']->email,
+                'role' => $roleName->label(),
+                'url' => $handoff['url'],
+                'activation_code' => $handoff['activation_code'],
+                'expires_at' => $handoff['expires_at']->format('d M Y H:i'),
+            ]);
+    }
+
+    public function regenerateInvitation(Request $request, User $user, UserInvitationService $invitationService): RedirectResponse
+    {
+        Gate::authorize('manageInvitation', $user);
+
+        $user->loadMissing('role');
+
+        if ($user->isAdmin() && ! $this->hasRecentPasswordConfirmation($request)) {
+            return $this->redirectForPasswordConfirmation(
+                $request,
+                route('admin.users.index'),
+                'Konfirmasi kata sandi diperlukan untuk menerbitkan ulang undangan akun Admin.',
+            );
+        }
+
+        $handoff = $invitationService->regenerateInvitation($user, $request->user(), $request);
+
+        return redirect()
+            ->route('admin.users.index')
+            ->with('success', "Tautan undangan baru untuk {$handoff['user']->name} berhasil diterbitkan.")
+            ->with('invitation_handoff', [
+                'name' => $handoff['user']->name,
+                'email' => $handoff['user']->email,
+                'role' => RoleName::tryFrom((string) $handoff['user']->role?->name)?->label() ?? strtoupper((string) $handoff['user']->role?->name),
+                'url' => $handoff['url'],
+                'activation_code' => $handoff['activation_code'],
+                'expires_at' => $handoff['expires_at']->format('d M Y H:i'),
+            ]);
+    }
+
+    public function cancelInvitation(Request $request, User $user, UserInvitationService $invitationService): RedirectResponse
+    {
+        Gate::authorize('manageInvitation', $user);
+
+        $user->loadMissing('role');
+
+        if ($user->isAdmin() && ! $this->hasRecentPasswordConfirmation($request)) {
+            return $this->redirectForPasswordConfirmation(
+                $request,
+                route('admin.users.index'),
+                'Konfirmasi kata sandi diperlukan untuk membatalkan undangan akun Admin.',
+            );
+        }
+
+        $cancelled = $invitationService->cancelInvitation($user, $request->user(), $request);
+
+        return redirect()
+            ->route('admin.users.index')
+            ->with('success', "Undangan akun {$cancelled->name} berhasil dibatalkan.");
     }
 
     public function toggleStatus(Request $request, User $user): RedirectResponse
@@ -152,6 +197,13 @@ class UserController extends Controller
 
         $result = DB::transaction(function () use ($user, $request): array {
             $lockedUser = User::query()->with('role')->whereKey($user->id)->lockForUpdate()->firstOrFail();
+
+            if ($lockedUser->isInvited()) {
+                throw ValidationException::withMessages([
+                    'user' => 'Akun berstatus Diundang belum diaktifkan. Gunakan tombol Buat Ulang atau Batalkan Undangan.',
+                ]);
+            }
+
             $newStatus = $lockedUser->isActive() ? UserStatus::Inactive : UserStatus::Active;
 
             if ($newStatus === UserStatus::Inactive) {

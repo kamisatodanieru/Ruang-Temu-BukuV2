@@ -27,6 +27,11 @@ return [
         'pruner_db_connection' => env('MEMBER_PRUNER_DB_CONNECTION', ''),
     ],
 
+    'invitation' => [
+        'ttl_hours' => max(1, (int) env('USER_INVITATION_TTL_HOURS', 48)),
+        'max_attempts' => max(3, (int) env('USER_INVITATION_MAX_ATTEMPTS', 5)),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Kebijakan Backup & Pemulihan Sistem (ISO/IEC 27001 A.8.13 & NIST CP-9)
@@ -90,6 +95,7 @@ return [
         ],
         'structure_only_tables' => [
             'password_reset_tokens',
+            'user_invitations',
             'sessions',
             'cache',
             'cache_locks',

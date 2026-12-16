@@ -37,6 +37,16 @@ class ActivityLog extends Model
 
     public const ACTION_MEMBER_UNVERIFIED_PRUNED = 'member.unverified_pruned';
 
+    public const ACTION_USER_INVITED = 'user.invited';
+
+    public const ACTION_USER_INVITATION_REGENERATED = 'user.invitation_regenerated';
+
+    public const ACTION_USER_INVITATION_CANCELLED = 'user.invitation_cancelled';
+
+    public const ACTION_USER_INVITATION_ACCEPTED = 'user.invitation_accepted';
+
+    public const ACTION_USER_INVITATION_FAILED = 'user.invitation_failed';
+
     protected $fillable = [
         'user_id',
         'action',
@@ -72,6 +82,7 @@ class ActivityLog extends Model
             self::ACTION_ACCESS_DENIED,
             self::ACTION_2FA_FAILED,
             self::ACTION_2FA_SIGN_COUNT_ANOMALY,
+            self::ACTION_USER_INVITATION_FAILED,
             'auth.session_hijack_suspected',
             'backup.verify_failed',
             'backup.restore_test_failed',

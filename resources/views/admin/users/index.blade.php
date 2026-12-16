@@ -1,10 +1,60 @@
 <x-app-layout title="Pengguna" header="Kelola Pengguna">
+    @if (session('invitation_handoff'))
+        @php $handoff = session('invitation_handoff'); @endphp
+        <div role="region" aria-label="Detail Undangan Sekali Tampil" class="mb-6 rtb-card rounded-2xl border-2 border-indigo-300 bg-indigo-50/70 p-6 shadow-sm">
+            <div class="flex flex-col md:flex-row md:items-start justify-between gap-6">
+                <div class="space-y-3 flex-1">
+                    <div>
+                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wider bg-indigo-100 text-indigo-800 border border-indigo-200">
+                            Tampil Sekali Saja
+                        </span>
+                        <h2 class="mt-2 font-serif text-lg font-semibold text-slate-900">
+                            Penyerahan Undangan: {{ $handoff['name'] }} ({{ $handoff['role'] }})
+                        </h2>
+                        <p class="text-xs text-slate-600">
+                            Email: <span class="font-medium text-slate-800">{{ $handoff['email'] }}</span> &bull; Berlaku hingga <span class="font-mono font-semibold">{{ $handoff['expires_at'] }}</span>. Serahkan tautan dan kode aktivasi melalui jalur terpisah.
+                        </p>
+                    </div>
+
+                    <div class="space-y-2">
+                        <div>
+                            <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-600">Tautan Undangan Sekali Pakai</p>
+                            <div class="mt-1 flex flex-wrap items-center gap-2">
+                                <code class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-mono text-slate-800 break-all">{{ $handoff['url'] }}</code>
+                                <button type="button" data-copy-text="{{ $handoff['url'] }}"
+                                        class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition">
+                                    <span data-copy-label>Salin Tautan</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div>
+                            <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-600">Kode Aktivasi Out-of-Band</p>
+                            <div class="mt-1 flex flex-wrap items-center gap-2">
+                                <code class="px-3.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-base font-mono font-bold tracking-widest text-indigo-700">{{ $handoff['activation_code'] }}</code>
+                                <button type="button" data-copy-text="{{ $handoff['activation_code'] }}"
+                                        class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 text-white hover:bg-slate-900 transition">
+                                    <span data-copy-label>Salin Kode</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="shrink-0 flex flex-col items-center">
+                    <canvas data-qr-text="{{ $handoff['url'] }}" class="rounded-xl border border-slate-200 bg-white p-1.5" aria-label="QR Code Tautan Undangan"></canvas>
+                    <p class="mt-1.5 text-[11px] text-slate-600">Pindai QR untuk membuka tautan</p>
+                </div>
+            </div>
+        </div>
+    @endif
+
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {{-- Form Tambah Akun --}}
+        {{-- Form Undang Akun --}}
         <div class="lg:col-span-1">
             <div class="rtb-card rounded-2xl p-6">
-                <h2 class="font-serif text-base font-semibold text-slate-900 mb-1">Tambah Pengguna</h2>
-                <p class="text-xs text-slate-500 mb-5">Buat akun baru untuk admin, petugas, atau anggota.</p>
+                <h2 class="font-serif text-base font-semibold text-slate-900 mb-1">Undang Pengguna</h2>
+                <p class="text-xs text-slate-500 mb-5">Terbitkan tautan undangan sekali pakai &amp; kode aktivasi tanpa menetapkan kata sandi awal.</p>
 
                 <form method="POST" action="{{ route('admin.users.store') }}" class="space-y-4" novalidate>
                     @csrf
@@ -28,6 +78,12 @@
                     </div>
 
                     <div>
+                        <label for="email_confirmation" class="block text-sm font-medium text-slate-700">Konfirmasi Alamat Email</label>
+                        <input id="email_confirmation" name="email_confirmation" type="email" value="{{ old('email_confirmation') }}" required
+                               class="mt-1.5 block w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3.5 py-2.5 text-sm">
+                    </div>
+
+                    <div>
                         <label for="role" class="block text-sm font-medium text-slate-700">Peran</label>
                         <select id="role" name="role" required
                                 data-role-admin-password-toggle="admin-current-password-group"
@@ -43,28 +99,6 @@
                         @enderror
                     </div>
 
-                    <div>
-                        <label for="password" class="block text-sm font-medium text-slate-700">Kata Sandi</label>
-                        <div class="relative mt-1.5">
-                            <input id="password" name="password" type="password" minlength="15" maxlength="64" required
-                                   class="block w-full rounded-xl border bg-slate-50/50 pl-3.5 pr-10 py-2.5 text-sm {{ $errors->has('password') ? 'border-rose-500' : 'border-slate-300' }}">
-                            <x-password-toggle target="password" />
-                        </div>
-                        <p class="mt-1 text-xs text-slate-500">15 sampai 64 karakter.</p>
-                        @error('password')
-                            <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
-                        @enderror
-                    </div>
-
-                    <div>
-                        <label for="password_confirmation" class="block text-sm font-medium text-slate-700">Konfirmasi Kata Sandi</label>
-                        <div class="relative mt-1.5">
-                            <input id="password_confirmation" name="password_confirmation" type="password" minlength="15" maxlength="64" required
-                                   class="block w-full rounded-xl border border-slate-300 bg-slate-50/50 pl-3.5 pr-10 py-2.5 text-sm">
-                            <x-password-toggle target="password_confirmation" />
-                        </div>
-                    </div>
-
                     @php
                         $showAdminCurrentPassword = old('role', 'petugas') === 'admin' || $errors->has('current_password');
                     @endphp
@@ -76,14 +110,14 @@
                                    class="block w-full rounded-xl border bg-slate-50/50 pl-3.5 pr-10 py-2.5 text-sm {{ $errors->has('current_password') ? 'border-rose-500' : 'border-slate-300' }}">
                             <x-password-toggle target="admin_current_password" />
                         </div>
-                        <p class="mt-1 text-xs text-slate-500">Wajib diisi apabila memilih peran Admin.</p>
+                        <p class="mt-1 text-xs text-slate-500">Wajib diisi apabila mengundang peran Admin.</p>
                         @error('current_password')
                             <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
                         @enderror
                     </div>
 
                     <button type="submit" class="w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition">
-                        Buat Akun
+                        Buat Undangan Akun
                     </button>
                 </form>
             </div>
@@ -248,6 +282,19 @@
                                             <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
                                                 Aktif
                                             </span>
+                                        @elseif ($item->isInvited())
+                                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                                Diundang
+                                            </span>
+                                            @if ($item->invitation)
+                                                <div class="mt-1 text-[11px] text-slate-500">
+                                                    Kedaluwarsa: {{ $item->invitation->expires_at?->format('d M Y H:i') }}
+                                                </div>
+                                            @endif
+                                        @elseif ($item->isPendingVerification())
+                                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                                                Menunggu Verifikasi
+                                            </span>
                                         @else
                                             <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200">
                                                 Nonaktif
@@ -255,58 +302,79 @@
                                         @endif
                                     </td>
                                     <td class="px-5 py-4 text-right">
-                                        @if (auth()->user()?->can('reviewAccess', $item) || auth()->user()?->can('toggleStatus', $item))
+                                        @if (auth()->user()?->can('reviewAccess', $item) || auth()->user()?->can('toggleStatus', $item) || auth()->user()?->can('manageInvitation', $item))
                                             <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
-                                                @can('reviewAccess', $item)
-                                                    <button type="button"
-                                                            data-access-review-open
-                                                            data-review-url="{{ route('admin.users.review', $item) }}"
-                                                            data-user-name="{{ $item->name }}"
-                                                            data-user-email="{{ $item->email }}"
-                                                            data-user-role="{{ strtoupper((string) ($item->role?->name ?? '-')) }}"
-                                                            data-user-dormant="{{ $isDormant ? '1' : '0' }}"
-                                                            data-user-has-loans="{{ $hasBorrowedLoans ? '1' : '0' }}"
-                                                            data-user-last-login="{{ $lastLoginText }}"
-                                                            data-user-active="{{ $item->isActive() ? '1' : '0' }}"
-                                                            class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition whitespace-nowrap">
-                                                        Tinjau Akses
-                                                    </button>
-                                                @endcan
-
-                                                @can('toggleStatus', $item)
-                                                    @if ($item->isActive() && $hasBorrowedLoans)
-                                                        <button type="button"
-                                                                disabled
-                                                                title="Akun tidak dapat dinonaktifkan selama masih memiliki {{ $item->borrowed_loans_count }} pinjaman buku aktif."
-                                                                class="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed whitespace-nowrap">
-                                                            Nonaktifkan
-                                                        </button>
-                                                    @else
-                                                        <form method="POST" action="{{ route('admin.users.toggle-status', $item) }}" class="inline"
-                                                              data-confirm="Apakah Anda yakin ingin mengubah status akun {{ $item->name }}?">
+                                                @if ($item->isInvited())
+                                                    @can('manageInvitation', $item)
+                                                        <form method="POST" action="{{ route('admin.users.invitation.regenerate', $item) }}" class="inline">
                                                             @csrf
-                                                            @method('PATCH')
                                                             <button type="submit"
-                                                                    class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition whitespace-nowrap {{ $item->isActive() ? 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200' : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200' }}">
-                                                                {{ $item->isActive() ? 'Nonaktifkan' : 'Aktifkan' }}
+                                                                    class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition whitespace-nowrap">
+                                                                Buat Ulang Undangan
                                                             </button>
                                                         </form>
-                                                    @endif
-                                                @endcan
-
-                                                @can('resetTwoFactor', $item)
-                                                    @if ($item->hasTwoFactorEnabled() || ($item->web_authn_credentials_count ?? 0) > 0)
-                                                        <form method="POST" action="{{ route('admin.users.reset-two-factor', $item) }}" class="inline"
-                                                              data-confirm="Reset seluruh kredensial 2FA biometrik & kode pemulihan milik {{ $item->name }}? Semua sesi login aktif akun ini juga akan diputus.">
+                                                        <form method="POST" action="{{ route('admin.users.invitation.cancel', $item) }}" class="inline"
+                                                              data-confirm="Batalkan undangan untuk {{ $item->name }}?">
                                                             @csrf
                                                             @method('DELETE')
                                                             <button type="submit"
-                                                                    class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 transition whitespace-nowrap">
-                                                                Reset 2FA
+                                                                    class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition whitespace-nowrap">
+                                                                Batalkan
                                                             </button>
                                                         </form>
-                                                    @endif
-                                                @endcan
+                                                    @endcan
+                                                @else
+                                                    @can('reviewAccess', $item)
+                                                        <button type="button"
+                                                                data-access-review-open
+                                                                data-review-url="{{ route('admin.users.review', $item) }}"
+                                                                data-user-name="{{ $item->name }}"
+                                                                data-user-email="{{ $item->email }}"
+                                                                data-user-role="{{ strtoupper((string) ($item->role?->name ?? '-')) }}"
+                                                                data-user-dormant="{{ $isDormant ? '1' : '0' }}"
+                                                                data-user-has-loans="{{ $hasBorrowedLoans ? '1' : '0' }}"
+                                                                data-user-last-login="{{ $lastLoginText }}"
+                                                                data-user-active="{{ $item->isActive() ? '1' : '0' }}"
+                                                                class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition whitespace-nowrap">
+                                                            Tinjau Akses
+                                                        </button>
+                                                    @endcan
+
+                                                    @can('toggleStatus', $item)
+                                                        @if ($item->isActive() && $hasBorrowedLoans)
+                                                            <button type="button"
+                                                                    disabled
+                                                                    title="Akun tidak dapat dinonaktifkan selama masih memiliki {{ $item->borrowed_loans_count }} pinjaman buku aktif."
+                                                                    class="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed whitespace-nowrap">
+                                                                Nonaktifkan
+                                                            </button>
+                                                        @else
+                                                            <form method="POST" action="{{ route('admin.users.toggle-status', $item) }}" class="inline"
+                                                                  data-confirm="Apakah Anda yakin ingin mengubah status akun {{ $item->name }}?">
+                                                                @csrf
+                                                                @method('PATCH')
+                                                                <button type="submit"
+                                                                        class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition whitespace-nowrap {{ $item->isActive() ? 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200' : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200' }}">
+                                                                    {{ $item->isActive() ? 'Nonaktifkan' : 'Aktifkan' }}
+                                                                </button>
+                                                            </form>
+                                                        @endif
+                                                    @endcan
+
+                                                    @can('resetTwoFactor', $item)
+                                                        @if ($item->hasTwoFactorEnabled() || ($item->web_authn_credentials_count ?? 0) > 0)
+                                                            <form method="POST" action="{{ route('admin.users.reset-two-factor', $item) }}" class="inline"
+                                                                  data-confirm="Reset seluruh kredensial 2FA biometrik & kode pemulihan milik {{ $item->name }}? Semua sesi login aktif akun ini juga akan diputus.">
+                                                                @csrf
+                                                                @method('DELETE')
+                                                                <button type="submit"
+                                                                        class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 transition whitespace-nowrap">
+                                                                    Reset 2FA
+                                                                </button>
+                                                            </form>
+                                                        @endif
+                                                    @endcan
+                                                @endif
                                             </div>
                                         @else
                                             <span class="text-xs text-slate-400 italic">Akun Anda</span>

@@ -1,3 +1,5 @@
+import QRCode from 'qrcode';
+
 let accessReviewContext = { isDormant: false, hasLoans: false };
 
 function toggleTag(tagName) {
@@ -225,9 +227,22 @@ document.addEventListener('click', (event) => {
     }
 });
 
+function renderQrCanvases() {
+    document.querySelectorAll('canvas[data-qr-text]').forEach((canvasEl) => {
+        const text = canvasEl.dataset.qrText;
+        if (!text) return;
+
+        QRCode.toCanvas(canvasEl, text, {
+            width: 168,
+            margin: 1,
+        }).catch(() => {});
+    });
+}
+
 function initAdminUi() {
     syncBackupScheduleFields();
     syncAdminCurrentPasswordField();
+    renderQrCanvases();
 
     document.querySelectorAll('select[data-schedule-frequency]').forEach((selectEl) => {
         selectEl.addEventListener('change', syncBackupScheduleFields);
